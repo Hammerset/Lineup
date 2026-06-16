@@ -1,4 +1,4 @@
-# Context — PR Inbox
+# Context — Lineup
 
 A glossary of the project's domain language. Implementation details do not belong here.
 

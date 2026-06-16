@@ -3,9 +3,9 @@
 //! interpretation, and quota cost.
 
 use anyhow::Result;
-use pr_inbox_core::github::quota::Quota;
-use pr_inbox_core::github::{self, graphql, rest};
-use pr_inbox_core::{auth, print};
+use lineup_core::github::quota::Quota;
+use lineup_core::github::{self, graphql, rest};
+use lineup_core::{auth, print};
 
 fn main() -> Result<()> {
     let token = auth::resolve_token()?;

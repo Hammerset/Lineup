@@ -1,9 +1,9 @@
-//! Tauri shell — a thin consumer of `pr_inbox_core`. It owns the menu-bar tray,
+//! Tauri shell — a thin consumer of `lineup_core`. It owns the menu-bar tray,
 //! the panel window, and two commands: fetch the queue, open a PR in the browser.
 
-use pr_inbox_core::auth::{device, Keychain, TokenSource};
-use pr_inbox_core::poll::NotifyEvent;
-use pr_inbox_core::view::Inbox;
+use lineup_core::auth::{device, Keychain, TokenSource};
+use lineup_core::poll::NotifyEvent;
+use lineup_core::view::Inbox;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -28,7 +28,7 @@ fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
 #[tauri::command]
 async fn get_inbox(app: AppHandle) -> Result<Inbox, String> {
     let db = db_path(&app)?;
-    tauri::async_runtime::spawn_blocking(move || pr_inbox_core::inbox::fetch(&db))
+    tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::fetch(&db))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -40,7 +40,7 @@ async fn get_inbox(app: AppHandle) -> Result<Inbox, String> {
 fn poll_loop(app: AppHandle) {
     loop {
         let interval = match db_path(&app).and_then(|db| {
-            pr_inbox_core::poll::poll(&db).map_err(|e| e.to_string())
+            lineup_core::poll::poll(&db).map_err(|e| e.to_string())
         }) {
             Ok(outcome) => {
                 if let Some(inbox) = &outcome.inbox {
@@ -53,7 +53,7 @@ fn poll_loop(app: AppHandle) {
             }
             Err(e) => {
                 eprintln!("poll failed: {e}");
-                pr_inbox_core::github::notifications::MIN_POLL_INTERVAL_SECS
+                lineup_core::github::notifications::MIN_POLL_INTERVAL_SECS
             }
         };
         std::thread::sleep(Duration::from_secs(interval));
@@ -90,7 +90,7 @@ struct AuthStatus {
 
 #[tauri::command]
 fn auth_status() -> AuthStatus {
-    match pr_inbox_core::auth::resolve_with_source() {
+    match lineup_core::auth::resolve_with_source() {
         Ok((_, source)) => AuthStatus {
             configured: true,
             source: Some(match source {
@@ -107,7 +107,7 @@ fn auth_status() -> AuthStatus {
 #[tauri::command]
 async fn save_token(token: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let client = pr_inbox_core::github::client();
+        let client = lineup_core::github::client();
         let login = device::verify(&client, &token).map_err(|e| e.to_string())?;
         Keychain::new()
             .and_then(|kc| kc.set(&token))
@@ -142,7 +142,7 @@ struct DeviceLoginResult {
 #[tauri::command]
 async fn start_device_login(app: AppHandle) -> Result<DeviceCodeView, String> {
     let code = tauri::async_runtime::spawn_blocking(|| {
-        device::request_code(&pr_inbox_core::github::client())
+        device::request_code(&lineup_core::github::client())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -155,7 +155,7 @@ async fn start_device_login(app: AppHandle) -> Result<DeviceCodeView, String> {
     };
 
     std::thread::spawn(move || {
-        let client = pr_inbox_core::github::client();
+        let client = lineup_core::github::client();
         let result = device::poll_for_token(&client, &code, std::thread::sleep)
             .and_then(|token| {
                 Keychain::new().and_then(|kc| kc.set(&token))?;
@@ -211,7 +211,7 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || poll_loop(handle));
 
-            let quit = MenuItem::with_id(app, "quit", "Quit PR Inbox", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Lineup", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
             let icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
 
@@ -240,7 +240,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error building PR Inbox")
+        .expect("error building Lineup")
         .run(|_app, event| {
             // Keep running with no windows (menu-bar app); don't exit on window close.
             if let tauri::RunEvent::ExitRequested { api, .. } = event {

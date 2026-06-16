@@ -7,7 +7,7 @@ pub mod device;
 use anyhow::{anyhow, Result};
 
 pub const TOKEN_ENV: &str = "GITHUB_TOKEN";
-const KEYCHAIN_SERVICE: &str = "com.pr-inbox.github-token";
+const KEYCHAIN_SERVICE: &str = "dev.lineup.github-token";
 const KEYCHAIN_ACCOUNT: &str = "github";
 
 /// Where a resolved token came from — surfaced to the settings UI so it can show

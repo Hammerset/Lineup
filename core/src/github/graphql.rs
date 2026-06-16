@@ -54,7 +54,7 @@ pub fn run(client: &Client, token: &str, quota: &mut Quota) -> Result<Vec<Attent
     let resp = client
         .post(ENDPOINT)
         .bearer_auth(token)
-        .header("User-Agent", "pr-inbox-spike")
+        .header("User-Agent", "lineup")
         .json(&body)
         .send()
         .context("graphql request failed")?;

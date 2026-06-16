@@ -1,11 +1,11 @@
 [package]
-name = "pr-inbox-core"
+name = "lineup-core"
 version = "0.0.0"
 edition = "2021"
-description = "PR Inbox core: GitHub client, auth, normalization — runs without the desktop UI"
+description = "Lineup core: GitHub client, auth, normalization — runs without the desktop UI"
 
 [lib]
-name = "pr_inbox_core"
+name = "lineup_core"
 path = "src/lib.rs"
 
 [[bin]]

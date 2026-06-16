@@ -81,7 +81,7 @@ async function refreshStatus() {
   const status = await invoke("auth_status");
   settingsStatus.textContent = status.configured
     ? SOURCE_LABEL[status.source]
-    : "No token set — PR Inbox can't reach GitHub until you add one.";
+    : "No token set — Lineup can't reach GitHub until you add one.";
 }
 
 function openSettings() {

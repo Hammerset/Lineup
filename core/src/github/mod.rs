@@ -7,7 +7,7 @@ use reqwest::blocking::Client;
 
 pub fn client() -> Client {
     Client::builder()
-        .user_agent("pr-inbox-spike")
+        .user_agent("lineup")
         .build()
         .expect("client builds")
 }
