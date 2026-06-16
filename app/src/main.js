@@ -11,10 +11,16 @@ function escapeHtml(s) {
   );
 }
 
+function badge(item) {
+  if (item.is_new) return `<span class="badge badge-new">NEW</span>`;
+  if (item.changed) return `<span class="badge badge-changed">UPDATED</span>`;
+  return "";
+}
+
 function itemRow(item) {
   return `
     <button class="item" data-url="${escapeHtml(item.url)}">
-      <div class="title">${escapeHtml(item.title)}</div>
+      <div class="title">${badge(item)}${escapeHtml(item.title)}</div>
       <div class="meta">
         <span class="repo">${escapeHtml(item.repo)} #${item.number}</span>
         <span class="ci ci-${item.ci}" title="${escapeHtml(item.ci_label)}">${CI_ICON[item.ci] || "?"}</span>

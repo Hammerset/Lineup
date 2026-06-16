@@ -2,8 +2,10 @@
 //! Runs without the desktop UI so it can later run server-side for a team tier.
 
 pub mod auth;
+pub mod diff;
 pub mod github;
 pub mod inbox;
 pub mod model;
 pub mod print;
+pub mod store;
 pub mod view;

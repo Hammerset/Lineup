@@ -117,6 +117,7 @@ fn search_items(json: &Value, category: Category, query: &str) -> Vec<AttentionI
                 category,
                 ci: CiState::Unknown,
                 review: ReviewState::Unknown,
+                approvals: 0,
                 updated_at: it.get("updated_at").and_then(Value::as_str).unwrap_or_default().to_string(),
                 source_reason: format!("rest-search: {query}"),
             })
@@ -149,6 +150,7 @@ fn notification_items(json: &Value) -> Vec<((String, u64), AttentionItem)> {
             category: category_for_reason(reason),
             ci: CiState::Unknown,
             review: ReviewState::Unknown,
+            approvals: 0,
             updated_at: thread.get("updated_at").and_then(Value::as_str).unwrap_or_default().to_string(),
             source_reason: format!("notification: {reason}"),
         };
@@ -196,6 +198,7 @@ fn enrich(
         })
         .unwrap_or_default();
     item.review = aggregate_reviews(&pairs);
+    item.approvals = pairs.iter().filter(|(_, s)| *s == "APPROVED").count() as u32;
     Ok(())
 }
 

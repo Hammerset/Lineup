@@ -11,9 +11,13 @@ use tauri::{
 use tauri_plugin_positioner::{Position, WindowExt};
 
 /// Fetch the live queue off the UI thread (the core uses a blocking HTTP client).
+/// The snapshot DB lives in the app-data dir so the diff survives restarts.
 #[tauri::command]
-async fn get_inbox() -> Result<Inbox, String> {
-    tauri::async_runtime::spawn_blocking(pr_inbox_core::inbox::fetch)
+async fn get_inbox(app: tauri::AppHandle) -> Result<Inbox, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let db_path = dir.join("snapshot.sqlite3");
+    tauri::async_runtime::spawn_blocking(move || pr_inbox_core::inbox::fetch(&db_path))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

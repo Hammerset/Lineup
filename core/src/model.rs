@@ -1,6 +1,8 @@
 //! The normalized domain both probes emit, so their output is directly comparable.
 
+use std::collections::hash_map::DefaultHasher;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 /// Why an item is in the inbox, from the user's perspective.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -120,6 +122,20 @@ impl ReviewState {
             _ => ReviewState::Unknown,
         }
     }
+
+    /// Derives review state from actual review counts — the Phase 0 carry-forward.
+    /// `reviewDecision` is `null` unless branch protection requires review, so it
+    /// read "unknown" for most real PRs; counts give an answer every time.
+    /// Changes-requested outranks approvals.
+    pub fn from_review_counts(approvals: u32, changes_requested: u32) -> ReviewState {
+        if changes_requested > 0 {
+            ReviewState::ChangesRequested
+        } else if approvals > 0 {
+            ReviewState::Approved
+        } else {
+            ReviewState::ReviewRequired
+        }
+    }
 }
 
 impl fmt::Display for ReviewState {
@@ -145,6 +161,9 @@ pub struct AttentionItem {
     pub category: Category,
     pub ci: CiState,
     pub review: ReviewState,
+    /// Number of distinct reviewers whose latest review is an approval — drives
+    /// the "N approvals" label so the UI never shows a bare "unknown".
+    pub approvals: u32,
     /// RFC3339 timestamp, kept as-is from the source.
     pub updated_at: String,
     /// The raw signal that surfaced this item, verbatim from the source.
@@ -157,6 +176,18 @@ pub type PrKey = (String, u64);
 impl AttentionItem {
     pub fn key(&self) -> PrKey {
         (self.repo.to_lowercase(), self.number)
+    }
+
+    /// Stable hash over the fields we surface, so a changed-CI-but-same-`updated_at`
+    /// still registers as a change. `DefaultHasher` uses a fixed seed, so this is
+    /// stable across process runs — safe to persist and compare against next poll.
+    pub fn content_hash(&self) -> i64 {
+        let mut h = DefaultHasher::new();
+        self.title.hash(&mut h);
+        self.ci.key().hash(&mut h);
+        self.review.key().hash(&mut h);
+        self.approvals.hash(&mut h);
+        h.finish() as i64
     }
 }
 
@@ -199,9 +230,8 @@ mod tests {
         assert_eq!(ReviewState::from_review_decision(None), ReviewState::Unknown);
     }
 
-    #[test]
-    fn key_is_case_insensitive_on_repo() {
-        let item = AttentionItem {
+    fn sample() -> AttentionItem {
+        AttentionItem {
             repo: "Owner/Repo".into(),
             number: 7,
             title: "t".into(),
@@ -209,9 +239,33 @@ mod tests {
             category: Category::NeedsReview,
             ci: CiState::None,
             review: ReviewState::Unknown,
+            approvals: 0,
             updated_at: "2026-06-16T00:00:00Z".into(),
             source_reason: "review_requested".into(),
-        };
-        assert_eq!(item.key(), ("owner/repo".to_string(), 7));
+        }
+    }
+
+    #[test]
+    fn key_is_case_insensitive_on_repo() {
+        assert_eq!(sample().key(), ("owner/repo".to_string(), 7));
+    }
+
+    #[test]
+    fn review_counts_rank_changes_over_approvals() {
+        assert_eq!(ReviewState::from_review_counts(0, 0), ReviewState::ReviewRequired);
+        assert_eq!(ReviewState::from_review_counts(2, 0), ReviewState::Approved);
+        assert_eq!(ReviewState::from_review_counts(2, 1), ReviewState::ChangesRequested);
+    }
+
+    #[test]
+    fn content_hash_tracks_surfaced_fields_not_timestamp() {
+        let base = sample();
+        let mut later = base.clone();
+        later.updated_at = "2027-01-01T00:00:00Z".into();
+        assert_eq!(base.content_hash(), later.content_hash(), "timestamp is not surfaced");
+
+        let mut ci_changed = base.clone();
+        ci_changed.ci = CiState::Failure;
+        assert_ne!(base.content_hash(), ci_changed.content_hash(), "CI is surfaced");
     }
 }

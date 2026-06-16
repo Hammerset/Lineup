@@ -1,17 +1,30 @@
-//! The single entry point the UI shell consumes: fetch the queue and return it
+//! The single entry point the UI shell consumes: fetch the queue, diff it
+//! against the last-seen snapshot, persist the new baseline, and return it
 //! grouped for display. Orchestration only — the pieces it ties together are
 //! each tested in their own module.
 
 use crate::auth;
+use crate::diff::diff;
 use crate::github::{self, graphql, quota::Quota};
+use crate::store::Store;
 use crate::view::{group, Inbox};
 use anyhow::Result;
+use std::path::Path;
 
-/// Fetches the live queue (GraphQL search-led, the Phase 0 decision) and groups it.
-pub fn fetch() -> Result<Inbox> {
+/// Fetches the live queue (GraphQL search-led, the Phase 0 decision), diffs it
+/// against the snapshot at `db_path`, persists the new baseline, and returns the
+/// grouped inbox with per-item new/changed flags. The shell supplies `db_path`
+/// from its app-data dir — core never assumes a desktop directory.
+pub fn fetch(db_path: &Path) -> Result<Inbox> {
     let token = auth::token_from_env()?;
     let client = github::client();
     let mut quota = Quota::start("app fetch");
     let items = graphql::run(&client, &token, &mut quota)?;
-    Ok(group(&items))
+
+    let mut store = Store::open(db_path)?;
+    let previous = store.load()?;
+    let changes = diff(&previous, &items);
+    store.save(&items)?;
+
+    Ok(group(&items, &changes))
 }

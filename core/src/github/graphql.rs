@@ -40,7 +40,8 @@ pub fn build_query() -> String {
     format!(
         "query {{\n  rateLimit {{ cost }}\n{aliases}}}\n\
          fragment prFields on PullRequest {{\n\
-         \x20 number title url isDraft updatedAt reviewDecision\n\
+         \x20 number title url isDraft updatedAt\n\
+         \x20 latestReviews(first: 100) {{ nodes {{ state }} }}\n\
          \x20 repository {{ nameWithOwner }}\n\
          \x20 commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}\n\
          }}\n"
@@ -97,6 +98,7 @@ fn node_to_item(node: &Value, category: Category, query: &str) -> Option<Attenti
     let rollup = node
         .pointer("/commits/nodes/0/commit/statusCheckRollup/state")
         .and_then(Value::as_str);
+    let (approvals, changes_requested) = count_reviews(node);
     Some(AttentionItem {
         repo,
         number,
@@ -104,12 +106,29 @@ fn node_to_item(node: &Value, category: Category, query: &str) -> Option<Attenti
         url: node.get("url").and_then(Value::as_str).unwrap_or_default().to_string(),
         category,
         ci: CiState::from_rollup_state(rollup),
-        review: ReviewState::from_review_decision(
-            node.get("reviewDecision").and_then(Value::as_str),
-        ),
+        review: ReviewState::from_review_counts(approvals, changes_requested),
+        approvals,
         updated_at: node.get("updatedAt").and_then(Value::as_str).unwrap_or_default().to_string(),
         source_reason: format!("graphql-search: {query}"),
     })
+}
+
+/// Tallies `latestReviews` (the most recent review per reviewer) into
+/// `(approvals, changes_requested)`.
+fn count_reviews(node: &Value) -> (u32, u32) {
+    let Some(nodes) = node.pointer("/latestReviews/nodes").and_then(Value::as_array) else {
+        return (0, 0);
+    };
+    let mut approvals = 0;
+    let mut changes_requested = 0;
+    for review in nodes {
+        match review.get("state").and_then(Value::as_str) {
+            Some("APPROVED") => approvals += 1,
+            Some("CHANGES_REQUESTED") => changes_requested += 1,
+            _ => {}
+        }
+    }
+    (approvals, changes_requested)
 }
 
 #[cfg(test)]
@@ -123,6 +142,7 @@ mod tests {
         assert!(q.contains("mentions:@me"));
         assert!(q.contains("author:@me"));
         assert!(q.contains("statusCheckRollup"));
+        assert!(q.contains("latestReviews"));
     }
 
     #[test]
@@ -135,7 +155,11 @@ mod tests {
                     "url": "https://github.com/o/r/pull/12",
                     "isDraft": false,
                     "updatedAt": "2026-06-16T10:00:00Z",
-                    "reviewDecision": "REVIEW_REQUIRED",
+                    "latestReviews": { "nodes": [
+                        { "state": "APPROVED" },
+                        { "state": "APPROVED" },
+                        { "state": "COMMENTED" }
+                    ]},
                     "repository": { "nameWithOwner": "o/r" },
                     "commits": { "nodes": [{ "commit": {
                         "statusCheckRollup": { "state": "FAILURE" }
@@ -152,7 +176,8 @@ mod tests {
         assert_eq!(it.number, 12);
         assert_eq!(it.category, Category::NeedsReview);
         assert_eq!(it.ci, CiState::Failure);
-        assert_eq!(it.review, ReviewState::ReviewRequired);
+        assert_eq!(it.review, ReviewState::Approved);
+        assert_eq!(it.approvals, 2);
         assert_eq!(it.source_reason, "graphql-search: is:open is:pr review-requested:@me");
     }
 
@@ -167,7 +192,7 @@ mod tests {
                         "title": "t",
                         "url": "u",
                         "updatedAt": "2026-06-16T10:00:00Z",
-                        "reviewDecision": null,
+                        "latestReviews": { "nodes": [] },
                         "repository": { "nameWithOwner": "o/r" },
                         "commits": { "nodes": [{ "commit": { "statusCheckRollup": null }}]}
                     }
@@ -179,6 +204,7 @@ mod tests {
         let items = parse_response(&json).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].ci, CiState::None);
-        assert_eq!(items[0].review, ReviewState::Unknown);
+        assert_eq!(items[0].review, ReviewState::ReviewRequired, "no reviews → review required, not unknown");
+        assert_eq!(items[0].approvals, 0);
     }
 }

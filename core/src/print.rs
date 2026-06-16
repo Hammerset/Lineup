@@ -158,6 +158,7 @@ mod tests {
             category,
             ci,
             review,
+            approvals: 0,
             updated_at: "2026-06-16T00:00:00Z".into(),
             source_reason: "r".into(),
         }
