@@ -63,7 +63,7 @@ Rough shape:
 
 - **Auth:** start with a Personal Access Token (for the developer’s own use). Then add GitHub **device flow** for everyone else — same mechanism the `gh` CLI uses, no embedded secrets, no backend.
 - **Token storage:** OS keychain (never plaintext on disk).
-- **Data source:** *Undecided — Phase 0 spikes both and measures before committing.* Two candidate spines: (a) **GraphQL search-led** (`review-requested:@me` / `mentions:@me` / `author:@me`), which returns CI + approval state in one round trip; (b) **REST Notifications API** event stream, enriched per-PR for CI + approval. They have complementary blind spots (search: consistency lag, 1000-result cap, text-only mentions; notifications: subscription-gated, no inline state), which is why the spike runs both and diffs the results.
+- **Data source:** ✅ **Decided in Phase 0 — GraphQL search-led** (`review-requested:@me` / `mentions:@me` / `author:@me`), which returns CI + approval state in one round trip. The notifications-led probe cost 205 requests / 3.6 min / a rate-limit spend above the sustainable budget vs. **1 request / 2s / cost 2** for GraphQL, and its extra coverage was subscription noise (see `PHASE0.md`). Notifications is **not** dropped — it returns in Phase 1 as a cheap *change detector* feeding the diff engine, not as the queue source. Remaining search blind spots to watch: consistency lag, 1000-result cap, text-only mentions.
 - **Polling:** respect GitHub’s poll-interval header; use **ETags / conditional requests** to stay within rate limits and avoid redundant fetches.
 - **Diffing:** persist last-seen state locally (SQLite) and diff against it to decide when to fire a notification.
 
@@ -71,7 +71,9 @@ Rough shape:
 
 ## Phased plan
 
-### Phase 0 — Spike (a weekend) — **DO THIS FIRST**
+### Phase 0 — Spike (a weekend) — ✅ **DONE** (2026-06-16)
+
+**Outcome:** GraphQL search-led spine chosen on real numbers. Both probes built against one normalized model, run live (67 PRs), diff report in `PHASE0.md`. Lib + thin bin, 19 tests, clippy clean. Two blind spots found that change Phase 1 (see below). The rest of this section is preserved as the spec the spike was built to.
 
 De-risk the whole project before any UI. Plain Rust program, developer’s own PAT (`GITHUB_TOKEN` env). **This is a comparison spike, not a single implementation:** build two probes against the same normalized model, run both, and print a diff report so the data-source architecture is chosen on real numbers — not a guess.
 
@@ -131,6 +133,12 @@ src/
 - Native notification → click opens the PR.
 - Tray panel grouped by category, CI + approval state shown inline.
 - Token in OS keychain.
+
+**Carried from Phase 0 (must-respect):**
+
+- **CI state comes from GraphQL `statusCheckRollup` only.** The REST combined-status endpoint (`/commits/{sha}/status`) is blind to GitHub Actions check-runs and reported false `pending` — do not use it.
+- **Derive review state from actual approval / changes-requested counts**, not `reviewDecision` (which is `null` unless branch protection requires review — it read "unknown" for most real PRs). Show "0 approvals" over "unknown".
+- **Notifications is the change detector, search is the source of truth.** Use the notifications stream (with ETag + `X-Poll-Interval`, both confirmed working) to learn *which* PRs changed since last poll; keep search authoritative for queue contents and inline state. Notifications alone is subscription noise and can't express category.
 
 ### Phase 2 — Shareable OSS release
 
