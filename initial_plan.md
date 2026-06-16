@@ -138,9 +138,14 @@ src/
 
 Phase 1 is too large for one unit. The architecture principle (clean `core`, thin `ui`) drives the split. Sequence:
 
-1. **Thin tracer through Tauri — ✅ this unit (2026-06-16).** Prove the whole pipe end-to-end before deepening any one layer. Restructure into a Cargo workspace (`core` lib + `app` Tauri shell, Tauri v2). macOS menu-bar tray icon → click opens a panel that calls a `core` command, runs the existing GraphQL search, and renders the queue grouped by category with CI + approval inline. Click an item → open the PR in the browser. **Token stays `GITHUB_TOKEN` env for now** (the app process inherits it); keychain deferred to the settings unit. Diffing, persistence, notifications, and the background poller are stubbed/minimal — fetch-on-open is enough to prove the tracer.
-2. **Diff engine + persistence (next unit).** SQLite last-seen store; diff against it to detect new events. Derive review state from real approval/changes-requested counts (Phase 0 carry-forward).
-3. **Background poller + native notifications.** Poll-interval + ETags; notifications stream as the change detector; new event → native notification → click opens the PR.
+1. **Thin tracer through Tauri — ✅ DONE (2026-06-16, branch `phase-1-tauri-tracer`).** Proved the whole pipe end-to-end. Cargo workspace (`core` lib + `app/src-tauri` Tauri v2 shell). macOS menu-bar tray → panel calls `core::inbox::fetch` → GraphQL search → `core::view::Inbox` (category-grouped, CI + approval inline) → click opens the PR. Token from `GITHUB_TOKEN` env. Fetch-on-open only — no persistence/diff/notifications yet. **Known gap carried into unit 2:** review state still reads "unknown" for most PRs because the query reuses `reviewDecision`; the real-counts fix lands next.
+
+2. **Diff engine + persistence — NEXT.** Goal: turn fetch-on-open into "what changed since last time," all in `core` so it stays UI-free and testable. Concrete shape:
+   - **`core::store` (SQLite via `rusqlite`, `bundled` feature).** Persist a last-seen snapshot keyed by `PrKey` `(repo, number)`: at least `updated_at` plus a content hash over the fields we surface (title, CI, review) so a changed-CI-but-same-`updated_at` still registers. Core takes a DB path (or `:memory:`); the **app** supplies the path from Tauri's app-data dir — core never assumes a desktop dir. Tests use an in-memory DB.
+   - **`core::diff` (pure fn).** `diff(previous_snapshot, current_items) -> Vec<Change>` classifying each `New` / `Changed` / `Unchanged`. Pure over two maps — TDD'd with fixtures, no I/O.
+   - **Wire into `inbox::fetch`:** fetch live → load snapshot → diff → persist new snapshot → return `Inbox` with per-item `is_new` / `changed` flags so the panel can badge them. (Notifications-as-change-detector stays deferred to unit 3; unit 2 diffs the full search result against the local snapshot.)
+   - **Review-state fix (Phase 0 carry-forward):** extend the GraphQL PR fragment to pull actual review data (approval / changes-requested counts via `latestReviews`/`reviews`) and derive `ReviewState` from counts; drop the `reviewDecision` lean. Surface "N approvals" over "unknown". Touches `github::graphql` + `model`.
+3. **Background poller + native notifications.** Poll-interval + ETags; notifications stream as the change detector (feeds the unit-2 diff); new event → native notification → click opens the PR.
 4. **Settings + keychain.** Move the token into the OS keychain, wired to a settings surface.
 
 **Carried from Phase 0 (must-respect):**
