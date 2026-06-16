@@ -98,6 +98,8 @@ async function refreshStatus() {
 function openSettings() {
   app.hidden = true;
   settings.hidden = false;
+  settingsToggle.textContent = "←";
+  settingsToggle.title = "Back";
   settingsFeedback.textContent = "";
   tokenInput.value = "";
   resetSignin();
@@ -108,6 +110,8 @@ function openSettings() {
 function closeSettings() {
   settings.hidden = true;
   app.hidden = false;
+  settingsToggle.textContent = "⚙";
+  settingsToggle.title = "Settings";
 }
 
 settingsToggle.addEventListener("click", () =>
