@@ -4,6 +4,7 @@
 //! later run server-side. The shell drives the timer and renders the events.
 
 use crate::auth;
+use crate::config::{self, Config};
 use crate::diff::{Change, ChangeKind};
 use crate::github::{self, notifications, quota::Quota};
 use crate::inbox::{collect, Collected};
@@ -42,7 +43,12 @@ pub struct PollOutcome {
 /// Turns the diff into the notification feed. `primed` guards the cold start:
 /// the very first populated poll surfaces the whole backlog as `New`, which we
 /// must not fire as a notification storm — only changes *after* priming notify.
-pub fn notifiable_events(items: &[AttentionItem], changes: &[Change], primed: bool) -> Vec<NotifyEvent> {
+pub fn notifiable_events(
+    items: &[AttentionItem],
+    changes: &[Change],
+    primed: bool,
+    config: &Config,
+) -> Vec<NotifyEvent> {
     if !primed {
         return Vec::new();
     }
@@ -57,6 +63,9 @@ pub fn notifiable_events(items: &[AttentionItem], changes: &[Change], primed: bo
                 ChangeKind::Unchanged => return None,
             };
             let it = by_key.get(&c.key)?;
+            if !config.notifies(it.category) {
+                return None;
+            }
             Some(NotifyEvent {
                 repo: it.repo.clone(),
                 number: it.number,
@@ -77,11 +86,15 @@ pub fn poll(db_path: &Path) -> Result<PollOutcome> {
     let mut quota = Quota::start("app poll");
     let mut store = Store::open(db_path)?;
 
+    let config = config::load(&store)?;
+
     let prev_etag = store.get_meta(ETAG_KEY)?;
     let check = notifications::check(&client, &token, &mut quota, prev_etag.as_deref())?;
     if let Some(etag) = &check.etag {
         store.set_meta(ETAG_KEY, etag)?;
     }
+    let poll_interval_secs =
+        config::effective_poll_interval(check.poll_interval_secs, config.poll_interval_override_secs);
 
     let primed = store.get_meta(PRIMED_KEY)?.is_some();
     // First launch must populate even if notifications report no change.
@@ -89,17 +102,17 @@ pub fn poll(db_path: &Path) -> Result<PollOutcome> {
         return Ok(PollOutcome {
             inbox: None,
             events: Vec::new(),
-            poll_interval_secs: check.poll_interval_secs,
+            poll_interval_secs,
         });
     }
 
     let Collected { items, changes, .. } = collect(&client, &token, &mut store, &mut quota)?;
-    let events = notifiable_events(&items, &changes, primed);
+    let events = notifiable_events(&items, &changes, primed, &config);
     store.set_meta(PRIMED_KEY, "1")?;
     Ok(PollOutcome {
         inbox: Some(group(&items, &changes)),
         events,
-        poll_interval_secs: check.poll_interval_secs,
+        poll_interval_secs,
     })
 }
 
@@ -145,7 +158,7 @@ mod tests {
         let items = vec![item(1, CiState::Success, "t0"), item(2, CiState::Pending, "t0")];
         let changes = diff(&Snapshot::new(), &items); // all New
         assert!(
-            notifiable_events(&items, &changes, false).is_empty(),
+            notifiable_events(&items, &changes, false, &Config::default()).is_empty(),
             "unprimed first poll must not storm"
         );
     }
@@ -160,7 +173,7 @@ mod tests {
             item(3, CiState::Pending, "t1"),        // New
         ];
         let changes = diff(&prev, &current);
-        let events = notifiable_events(&current, &changes, true);
+        let events = notifiable_events(&current, &changes, true, &Config::default());
 
         assert_eq!(events.len(), 2, "unchanged PR 1 excluded");
         let kind_of = |n: u64| events.iter().find(|e| e.number == n).map(|e| e.kind);
@@ -168,5 +181,27 @@ mod tests {
         assert_eq!(kind_of(3), Some("new"));
         let three = events.iter().find(|e| e.number == 3).unwrap();
         assert_eq!(three.url, "https://github.com/o/r/pull/3", "carries the PR url to open");
+    }
+
+    #[test]
+    fn muted_category_is_filtered_from_events() {
+        use crate::model::Category;
+        let mut moved = item(4, CiState::Pending, "t1");
+        moved.category = Category::MentionedYou;
+        let current = vec![moved];
+        let changes = diff(&Snapshot::new(), &current); // New
+        let config = Config {
+            muted_categories: vec![Category::MentionedYou.key().to_string()],
+            ..Config::default()
+        };
+        assert!(
+            notifiable_events(&current, &changes, true, &config).is_empty(),
+            "muted category fires no notification"
+        );
+        assert_eq!(
+            notifiable_events(&current, &changes, true, &Config::default()).len(),
+            1,
+            "unmuted, the same change notifies"
+        );
     }
 }

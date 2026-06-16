@@ -198,7 +198,9 @@ h2 {
   margin: 4px 0 10px;
 }
 
-#token-input {
+#token-input,
+#scope-input,
+#poll-input {
   width: 100%;
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid var(--line);
@@ -210,9 +212,61 @@ h2 {
   user-select: text;
 }
 
-#token-input:focus {
+#token-input:focus,
+#scope-input:focus,
+#poll-input:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+#scope-input {
+  resize: vertical;
+}
+
+.field {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 10px 0;
+}
+
+.field > textarea,
+.field > .inline {
+  margin-top: 5px;
+}
+
+.field .inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.field .inline #poll-input {
+  width: 70px;
+}
+
+.field .hint {
+  display: block;
+  margin: 4px 0 0;
+}
+
+fieldset.field {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+fieldset.field legend {
+  padding: 0 4px;
+}
+
+fieldset.field label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  padding: 3px 0;
+  cursor: pointer;
 }
 
 .settings-buttons {

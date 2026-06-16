@@ -48,6 +48,37 @@
         </div>
       </details>
 
+      <h2>Preferences</h2>
+
+      <label class="field">
+        Repositories &amp; orgs
+        <textarea
+          id="scope-input"
+          rows="3"
+          placeholder="owner/repo or owner — one per line. Empty = everything you can see."
+        ></textarea>
+      </label>
+
+      <label class="field">
+        Poll every
+        <span class="inline">
+          <input id="poll-input" type="number" min="1" step="1" placeholder="auto" />
+          minutes
+        </span>
+        <span class="hint">GitHub's minimum interval still applies.</span>
+      </label>
+
+      <fieldset class="field">
+        <legend>Notify me about</legend>
+        <label><input type="checkbox" class="notify-cat" value="needs_review" /> Needs your review</label>
+        <label><input type="checkbox" class="notify-cat" value="your_prs" /> Your PRs with activity</label>
+        <label><input type="checkbox" class="notify-cat" value="mentioned" /> Mentions</label>
+      </fieldset>
+
+      <div class="settings-buttons">
+        <button id="prefs-save" class="primary">Save preferences</button>
+      </div>
+
       <p class="hint" id="settings-feedback"></p>
     </section>
     <script src="main.js"></script>

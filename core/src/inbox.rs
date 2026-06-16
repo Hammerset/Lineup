@@ -27,7 +27,8 @@ pub(crate) fn collect(
     store: &mut Store,
     quota: &mut Quota,
 ) -> Result<Collected> {
-    let items = graphql::run(client, token, quota)?;
+    let config = crate::config::load(store)?;
+    let items = graphql::run(client, token, quota, &config.scope)?;
     let previous = store.load()?;
     let changes = diff(&previous, &items);
     store.save(&items)?;

@@ -13,7 +13,7 @@ fn main() -> Result<()> {
 
     eprintln!("Probe A — GraphQL search-led...");
     let mut qa = Quota::start("A graphql-search");
-    let a = graphql::run(&client, &token, &mut qa)?;
+    let a = graphql::run(&client, &token, &mut qa, &[])?;
     let qa = qa.finish();
 
     eprintln!("Probe B — REST notifications-led...");

@@ -2,7 +2,9 @@
 //! the panel window, and two commands: fetch the queue, open a PR in the browser.
 
 use lineup_core::auth::{device, Keychain, TokenSource};
+use lineup_core::config::Config;
 use lineup_core::poll::NotifyEvent;
+use lineup_core::store::Store;
 use lineup_core::view::Inbox;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -171,6 +173,23 @@ async fn start_device_login(app: AppHandle) -> Result<DeviceCodeView, String> {
     Ok(view)
 }
 
+/// Reads the persisted settings (scope, poll override, muted categories) from
+/// the same DB the diff snapshot lives in.
+#[tauri::command]
+fn get_config(app: AppHandle) -> Result<Config, String> {
+    let store = Store::open(&db_path(&app)?).map_err(|e| e.to_string())?;
+    lineup_core::config::load(&store).map_err(|e| e.to_string())
+}
+
+/// Persists settings. Takes effect on the next fetch/poll — scope feeds the
+/// search, the interval override slows the poll loop, muted categories silence
+/// notifications.
+#[tauri::command]
+fn save_config(app: AppHandle, config: Config) -> Result<(), String> {
+    let store = Store::open(&db_path(&app)?).map_err(|e| e.to_string())?;
+    lineup_core::config::save(&store, &config).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn clear_token() -> Result<(), String> {
     Keychain::new()
@@ -202,7 +221,9 @@ pub fn run() {
             auth_status,
             save_token,
             clear_token,
-            start_device_login
+            start_device_login,
+            get_config,
+            save_config
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

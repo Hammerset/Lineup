@@ -91,6 +91,7 @@ function openSettings() {
   tokenInput.value = "";
   resetSignin();
   refreshStatus();
+  loadPrefs();
 }
 
 function closeSettings() {
@@ -113,6 +114,42 @@ document.getElementById("token-save").addEventListener("click", async () => {
     tokenInput.value = "";
     settingsFeedback.textContent = `Signed in as ${login}.`;
     await refreshStatus();
+    load();
+  } catch (e) {
+    settingsFeedback.textContent = String(e);
+  }
+});
+
+// --- Preferences -------------------------------------------------------------
+
+const scopeInput = document.getElementById("scope-input");
+const pollInput = document.getElementById("poll-input");
+const notifyChecks = () => Array.from(document.querySelectorAll(".notify-cat"));
+
+async function loadPrefs() {
+  const config = await invoke("get_config");
+  scopeInput.value = config.scope.join("\n");
+  pollInput.value = config.poll_interval_override_secs
+    ? Math.round(config.poll_interval_override_secs / 60)
+    : "";
+  const muted = new Set(config.muted_categories);
+  notifyChecks().forEach((c) => (c.checked = !muted.has(c.value)));
+}
+
+document.getElementById("prefs-save").addEventListener("click", async () => {
+  const scope = scopeInput.value
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const minutes = parseInt(pollInput.value, 10);
+  const config = {
+    scope,
+    poll_interval_override_secs: minutes > 0 ? minutes * 60 : null,
+    muted_categories: notifyChecks().filter((c) => !c.checked).map((c) => c.value),
+  };
+  try {
+    await invoke("save_config", { config });
+    settingsFeedback.textContent = "Preferences saved.";
     load();
   } catch (e) {
     settingsFeedback.textContent = String(e);
