@@ -45,7 +45,13 @@ header {
   letter-spacing: 0.2px;
 }
 
-#refresh {
+.actions {
+  display: flex;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+
+header button {
   -webkit-app-region: no-drag;
   background: none;
   border: none;
@@ -56,7 +62,7 @@ header {
   padding: 2px 8px;
 }
 
-#refresh:hover {
+header button:hover {
   color: var(--fg);
   background: var(--line);
 }
@@ -172,6 +178,64 @@ h2 {
 }
 .review-changes_requested {
   color: var(--bad);
+}
+
+#settings {
+  padding: 12px 14px 16px;
+}
+
+#settings .hint {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 4px 0 10px;
+}
+
+#token-input {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font: inherit;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#token-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.settings-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.settings-buttons button {
+  flex: 1;
+  background: var(--line);
+  border: none;
+  color: var(--fg);
+  border-radius: 6px;
+  padding: 7px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-buttons button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.settings-buttons .primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.settings-buttons .primary:hover {
+  background: #3b7bf0;
 }
 
 .loading,

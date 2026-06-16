@@ -1,8 +1,10 @@
 //! Tauri shell — a thin consumer of `pr_inbox_core`. It owns the menu-bar tray,
 //! the panel window, and two commands: fetch the queue, open a PR in the browser.
 
+use pr_inbox_core::auth::{Keychain, TokenSource};
 use pr_inbox_core::poll::NotifyEvent;
 use pr_inbox_core::view::Inbox;
+use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
 use tauri::{
@@ -78,6 +80,42 @@ fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// What the settings UI shows about the token — never the token itself.
+#[derive(Serialize)]
+struct AuthStatus {
+    configured: bool,
+    /// `"keychain"`, `"env"`, or `null` when no token resolves.
+    source: Option<&'static str>,
+}
+
+#[tauri::command]
+fn auth_status() -> AuthStatus {
+    match pr_inbox_core::auth::resolve_with_source() {
+        Ok((_, source)) => AuthStatus {
+            configured: true,
+            source: Some(match source {
+                TokenSource::Keychain => "keychain",
+                TokenSource::Env => "env",
+            }),
+        },
+        Err(_) => AuthStatus { configured: false, source: None },
+    }
+}
+
+#[tauri::command]
+fn save_token(token: String) -> Result<(), String> {
+    Keychain::new()
+        .and_then(|kc| kc.set(&token))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_token() -> Result<(), String> {
+    Keychain::new()
+        .and_then(|kc| kc.clear())
+        .map_err(|e| e.to_string())
+}
+
 fn toggle_panel(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -96,7 +134,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![get_inbox, open_url])
+        .invoke_handler(tauri::generate_handler![
+            get_inbox,
+            open_url,
+            auth_status,
+            save_token,
+            clear_token
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

@@ -8,7 +8,7 @@ use pr_inbox_core::github::{self, graphql, rest};
 use pr_inbox_core::{auth, print};
 
 fn main() -> Result<()> {
-    let token = auth::token_from_env()?;
+    let token = auth::resolve_token()?;
     let client = github::client();
 
     eprintln!("Probe A — GraphQL search-led...");

@@ -63,4 +63,68 @@ refresh.addEventListener("click", load);
 // Background poller pushes a fresh inbox whenever the queue moves.
 listen("inbox-updated", (e) => render(e.payload));
 
+// --- Settings ---------------------------------------------------------------
+
+const settings = document.getElementById("settings");
+const settingsToggle = document.getElementById("settings-toggle");
+const settingsStatus = document.getElementById("settings-status");
+const settingsFeedback = document.getElementById("settings-feedback");
+const tokenInput = document.getElementById("token-input");
+
+const SOURCE_LABEL = {
+  keychain: "Token stored in your macOS keychain.",
+  env: "Using the GITHUB_TOKEN environment variable. Save one here to store it in the keychain.",
+};
+
+async function refreshStatus() {
+  const status = await invoke("auth_status");
+  settingsStatus.textContent = status.configured
+    ? SOURCE_LABEL[status.source]
+    : "No token set — PR Inbox can't reach GitHub until you add one.";
+}
+
+function openSettings() {
+  app.hidden = true;
+  settings.hidden = false;
+  settingsFeedback.textContent = "";
+  tokenInput.value = "";
+  refreshStatus();
+}
+
+function closeSettings() {
+  settings.hidden = true;
+  app.hidden = false;
+}
+
+settingsToggle.addEventListener("click", () =>
+  settings.hidden ? openSettings() : closeSettings()
+);
+
+document.getElementById("token-save").addEventListener("click", async () => {
+  const token = tokenInput.value.trim();
+  if (!token) {
+    settingsFeedback.textContent = "Enter a token first.";
+    return;
+  }
+  try {
+    await invoke("save_token", { token });
+    tokenInput.value = "";
+    settingsFeedback.textContent = "Saved.";
+    await refreshStatus();
+    load();
+  } catch (e) {
+    settingsFeedback.textContent = String(e);
+  }
+});
+
+document.getElementById("token-clear").addEventListener("click", async () => {
+  try {
+    await invoke("clear_token");
+    settingsFeedback.textContent = "Cleared.";
+    await refreshStatus();
+  } catch (e) {
+    settingsFeedback.textContent = String(e);
+  }
+});
+
 load();

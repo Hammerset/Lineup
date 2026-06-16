@@ -72,7 +72,7 @@ pub fn notifiable_events(items: &[AttentionItem], changes: &[Change], primed: bo
 /// runs the authoritative search when something changed (or we've never primed,
 /// so the panel has data on first launch). Persists the ETag and primed flag.
 pub fn poll(db_path: &Path) -> Result<PollOutcome> {
-    let token = auth::token_from_env()?;
+    let token = auth::resolve_token()?;
     let client = github::client();
     let mut quota = Quota::start("app poll");
     let mut store = Store::open(db_path)?;

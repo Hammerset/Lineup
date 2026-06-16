@@ -39,7 +39,7 @@ pub(crate) fn collect(
 /// flags. The shell supplies `db_path` from its app-data dir — core never
 /// assumes a desktop directory.
 pub fn fetch(db_path: &Path) -> Result<Inbox> {
-    let token = auth::token_from_env()?;
+    let token = auth::resolve_token()?;
     let client = github::client();
     let mut quota = Quota::start("app fetch");
     let mut store = Store::open(db_path)?;

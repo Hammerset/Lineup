@@ -9,9 +9,27 @@
   <body>
     <header>
       <span class="brand">PR Inbox</span>
-      <button id="refresh" title="Refresh">↻</button>
+      <div class="actions">
+        <button id="refresh" title="Refresh">↻</button>
+        <button id="settings-toggle" title="Settings">⚙</button>
+      </div>
     </header>
     <main id="app"></main>
+    <section id="settings" hidden>
+      <h2>GitHub token</h2>
+      <p class="hint" id="settings-status"></p>
+      <input
+        id="token-input"
+        type="password"
+        placeholder="ghp_… (needs repo + notifications scope)"
+        autocomplete="off"
+      />
+      <div class="settings-buttons">
+        <button id="token-save" class="primary">Save to keychain</button>
+        <button id="token-clear">Clear</button>
+      </div>
+      <p class="hint" id="settings-feedback"></p>
+    </section>
     <script src="main.js"></script>
   </body>
 </html>
