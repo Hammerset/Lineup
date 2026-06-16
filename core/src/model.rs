@@ -10,6 +10,17 @@ pub enum Category {
     YourPrWithActivity,
 }
 
+impl Category {
+    /// Stable machine token for the UI to key off (icons, CSS), distinct from the human label.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Category::NeedsReview => "needs_review",
+            Category::MentionedYou => "mentioned",
+            Category::YourPrWithActivity => "your_prs",
+        }
+    }
+}
+
 impl fmt::Display for Category {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
@@ -41,6 +52,17 @@ impl CiState {
             Some("PENDING") | Some("EXPECTED") => CiState::Pending,
             None => CiState::None,
             Some(_) => CiState::Unknown,
+        }
+    }
+
+    /// Stable machine token for the UI.
+    pub fn key(&self) -> &'static str {
+        match self {
+            CiState::Success => "success",
+            CiState::Failure => "failure",
+            CiState::Pending => "pending",
+            CiState::None => "none",
+            CiState::Unknown => "unknown",
         }
     }
 
@@ -79,6 +101,16 @@ pub enum ReviewState {
 }
 
 impl ReviewState {
+    /// Stable machine token for the UI.
+    pub fn key(&self) -> &'static str {
+        match self {
+            ReviewState::Approved => "approved",
+            ReviewState::ChangesRequested => "changes_requested",
+            ReviewState::ReviewRequired => "review_required",
+            ReviewState::Unknown => "unknown",
+        }
+    }
+
     /// Maps a GraphQL `reviewDecision` (or `null`) to a `ReviewState`.
     pub fn from_review_decision(decision: Option<&str>) -> ReviewState {
         match decision {

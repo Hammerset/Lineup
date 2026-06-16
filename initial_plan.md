@@ -134,6 +134,15 @@ src/
 - Tray panel grouped by category, CI + approval state shown inline.
 - Token in OS keychain.
 
+**Decomposition (Phase 1 is several work units, sequenced):**
+
+Phase 1 is too large for one unit. The architecture principle (clean `core`, thin `ui`) drives the split. Sequence:
+
+1. **Thin tracer through Tauri — ✅ this unit (2026-06-16).** Prove the whole pipe end-to-end before deepening any one layer. Restructure into a Cargo workspace (`core` lib + `app` Tauri shell, Tauri v2). macOS menu-bar tray icon → click opens a panel that calls a `core` command, runs the existing GraphQL search, and renders the queue grouped by category with CI + approval inline. Click an item → open the PR in the browser. **Token stays `GITHUB_TOKEN` env for now** (the app process inherits it); keychain deferred to the settings unit. Diffing, persistence, notifications, and the background poller are stubbed/minimal — fetch-on-open is enough to prove the tracer.
+2. **Diff engine + persistence (next unit).** SQLite last-seen store; diff against it to detect new events. Derive review state from real approval/changes-requested counts (Phase 0 carry-forward).
+3. **Background poller + native notifications.** Poll-interval + ETags; notifications stream as the change detector; new event → native notification → click opens the PR.
+4. **Settings + keychain.** Move the token into the OS keychain, wired to a settings surface.
+
 **Carried from Phase 0 (must-respect):**
 
 - **CI state comes from GraphQL `statusCheckRollup` only.** The REST combined-status endpoint (`/commits/{sha}/status`) is blind to GitHub Actions check-runs and reported false `pending` — do not use it.
