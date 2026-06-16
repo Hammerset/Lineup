@@ -89,6 +89,7 @@ function openSettings() {
   settings.hidden = false;
   settingsFeedback.textContent = "";
   tokenInput.value = "";
+  resetSignin();
   refreshStatus();
 }
 
@@ -108,13 +109,63 @@ document.getElementById("token-save").addEventListener("click", async () => {
     return;
   }
   try {
-    await invoke("save_token", { token });
+    const login = await invoke("save_token", { token });
     tokenInput.value = "";
-    settingsFeedback.textContent = "Saved.";
+    settingsFeedback.textContent = `Signed in as ${login}.`;
     await refreshStatus();
     load();
   } catch (e) {
     settingsFeedback.textContent = String(e);
+  }
+});
+
+// --- Device-flow sign-in -----------------------------------------------------
+
+const signinStart = document.getElementById("signin-start");
+const signinProgress = document.getElementById("signin-progress");
+const signinCode = document.getElementById("signin-code");
+const signinStatus = document.getElementById("signin-status");
+let verificationUri = null;
+
+function resetSignin() {
+  signinProgress.hidden = true;
+  signinStart.hidden = false;
+  verificationUri = null;
+}
+
+signinStart.addEventListener("click", async () => {
+  settingsFeedback.textContent = "";
+  signinStart.hidden = true;
+  signinProgress.hidden = false;
+  signinCode.textContent = "…";
+  signinStatus.textContent = "Requesting a code from GitHub…";
+  try {
+    const code = await invoke("start_device_login");
+    verificationUri = code.verification_uri;
+    signinCode.textContent = code.user_code;
+    signinStatus.textContent = "Waiting for you to authorize…";
+    invoke("open_url", { url: verificationUri });
+  } catch (e) {
+    signinStatus.textContent = String(e);
+  }
+});
+
+document.getElementById("signin-open").addEventListener("click", () => {
+  if (verificationUri) invoke("open_url", { url: verificationUri });
+});
+
+document.getElementById("signin-cancel").addEventListener("click", resetSignin);
+
+// The backend polls on a thread and emits once sign-in resolves.
+listen("device-login", async (e) => {
+  const { ok, login, error } = e.payload;
+  if (ok) {
+    settingsFeedback.textContent = `Signed in as ${login}.`;
+    resetSignin();
+    await refreshStatus();
+    load();
+  } else {
+    signinStatus.textContent = error || "Sign-in failed.";
   }
 });
 

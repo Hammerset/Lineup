@@ -1,7 +1,7 @@
 //! Tauri shell — a thin consumer of `pr_inbox_core`. It owns the menu-bar tray,
 //! the panel window, and two commands: fetch the queue, open a PR in the browser.
 
-use pr_inbox_core::auth::{Keychain, TokenSource};
+use pr_inbox_core::auth::{device, Keychain, TokenSource};
 use pr_inbox_core::poll::NotifyEvent;
 use pr_inbox_core::view::Inbox;
 use serde::Serialize;
@@ -102,11 +102,73 @@ fn auth_status() -> AuthStatus {
     }
 }
 
+/// Verifies the token against GitHub before storing it, so a bad token fails at
+/// save time (with the login it belongs to) instead of as a later failed fetch.
 #[tauri::command]
-fn save_token(token: String) -> Result<(), String> {
-    Keychain::new()
-        .and_then(|kc| kc.set(&token))
-        .map_err(|e| e.to_string())
+async fn save_token(token: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = pr_inbox_core::github::client();
+        let login = device::verify(&client, &token).map_err(|e| e.to_string())?;
+        Keychain::new()
+            .and_then(|kc| kc.set(&token))
+            .map_err(|e| e.to_string())?;
+        Ok(login)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// What the sign-in view shows: the code the user types at GitHub and where.
+/// The `device_code` (the polling credential) stays in the backend.
+#[derive(Serialize, Clone)]
+struct DeviceCodeView {
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+}
+
+/// The result of the background poll, emitted once the user finishes (or the
+/// code is denied/expires). The frontend listens and reloads on success.
+#[derive(Serialize, Clone)]
+struct DeviceLoginResult {
+    ok: bool,
+    login: Option<String>,
+    error: Option<String>,
+}
+
+/// Starts device-flow sign-in: fetch a user code to display, then poll for the
+/// token on a background thread. On success the token lands in the same keychain
+/// entry the rest of the app reads, and `device-login` fires with the login.
+#[tauri::command]
+async fn start_device_login(app: AppHandle) -> Result<DeviceCodeView, String> {
+    let code = tauri::async_runtime::spawn_blocking(|| {
+        device::request_code(&pr_inbox_core::github::client())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    let view = DeviceCodeView {
+        user_code: code.user_code.clone(),
+        verification_uri: code.verification_uri.clone(),
+        expires_in: code.expires_in,
+    };
+
+    std::thread::spawn(move || {
+        let client = pr_inbox_core::github::client();
+        let result = device::poll_for_token(&client, &code, std::thread::sleep)
+            .and_then(|token| {
+                Keychain::new().and_then(|kc| kc.set(&token))?;
+                device::verify(&client, &token)
+            });
+        let payload = match result {
+            Ok(login) => DeviceLoginResult { ok: true, login: Some(login), error: None },
+            Err(e) => DeviceLoginResult { ok: false, login: None, error: Some(e.to_string()) },
+        };
+        let _ = app.emit("device-login", payload);
+    });
+
+    Ok(view)
 }
 
 #[tauri::command]
@@ -139,7 +201,8 @@ pub fn run() {
             open_url,
             auth_status,
             save_token,
-            clear_token
+            clear_token,
+            start_device_login
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

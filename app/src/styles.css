@@ -245,6 +245,47 @@ h2 {
   background: #3b7bf0;
 }
 
+.block {
+  width: 100%;
+  background: var(--accent);
+  border: none;
+  color: #fff;
+  border-radius: 6px;
+  padding: 9px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.block:hover {
+  background: #3b7bf0;
+}
+
+.user-code {
+  font: 22px ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 3px;
+  text-align: center;
+  padding: 10px;
+  margin: 4px 0 10px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#advanced {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+#advanced summary {
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
 .loading,
 .empty,
 .error {

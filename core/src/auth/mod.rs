@@ -2,6 +2,8 @@
 //! fallback so the spike bin and `cargo run` keep working without the settings UI.
 //! Device flow (Phase 2) will write into the same keychain entry.
 
+pub mod device;
+
 use anyhow::{anyhow, Result};
 
 pub const TOKEN_ENV: &str = "GITHUB_TOKEN";

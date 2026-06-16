@@ -16,18 +16,38 @@
     </header>
     <main id="app"></main>
     <section id="settings" hidden>
-      <h2>GitHub token</h2>
+      <h2>Account</h2>
       <p class="hint" id="settings-status"></p>
-      <input
-        id="token-input"
-        type="password"
-        placeholder="ghp_… (needs repo + notifications scope)"
-        autocomplete="off"
-      />
-      <div class="settings-buttons">
-        <button id="token-save" class="primary">Save to keychain</button>
-        <button id="token-clear">Clear</button>
+
+      <div id="signin">
+        <button id="signin-start" class="primary block">Sign in with GitHub</button>
+        <div id="signin-progress" hidden>
+          <p class="hint">
+            Enter this code at GitHub to authorize PR Inbox:
+          </p>
+          <div class="user-code" id="signin-code"></div>
+          <div class="settings-buttons">
+            <button id="signin-open" class="primary">Open GitHub</button>
+            <button id="signin-cancel">Cancel</button>
+          </div>
+          <p class="hint" id="signin-status">Waiting for you to authorize…</p>
+        </div>
       </div>
+
+      <details id="advanced">
+        <summary>Advanced: paste a token</summary>
+        <input
+          id="token-input"
+          type="password"
+          placeholder="ghp_… (needs repo + notifications scope)"
+          autocomplete="off"
+        />
+        <div class="settings-buttons">
+          <button id="token-save" class="primary">Verify &amp; save</button>
+          <button id="token-clear">Clear</button>
+        </div>
+      </details>
+
       <p class="hint" id="settings-feedback"></p>
     </section>
     <script src="main.js"></script>
