@@ -21,7 +21,7 @@ pub const SCOPES: &str = "repo notifications read:user";
 
 /// The public OAuth App client id. Device flow needs no client secret, so this is
 /// safe to ship. Override with `LINEUP_CLIENT_ID` to point at your own app.
-const CLIENT_ID: &str = "Ov23liLINEUPPLACEHOLDER";
+const CLIENT_ID: &str = "Ov23liQ2TGAlKj2zNnxy";
 
 pub fn client_id() -> String {
     std::env::var("LINEUP_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.to_string())
