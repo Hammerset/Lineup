@@ -157,11 +157,35 @@ Phase 1 is too large for one unit. The architecture principle (clean `core`, thi
 
 ### Phase 2 — Shareable OSS release
 
+The spec (preserved as the goal this phase is built to):
+
 - GitHub **device-flow** login (others don’t need a PAT; still no backend).
 - Settings: which repos, poll frequency, notification preferences.
 - **Opinionated prioritization/ranking** — this is the differentiator.
 - Package, code-sign + **notarize** (note: Apple Developer Program ≈ $99/yr).
 - Public repo, README, GitHub Releases.
+
+**Decomposition (ordered — value-first, then ship).** Same principle as Phase 1: keep the logic in `core`, keep the shell thin, each unit a vertical slice. Sequencing is dependency- and value-driven: ship the differentiator while you're user zero (no external deps), then unblock other users (login → settings), then gate distribution on the paid Apple step, then publish.
+
+1. **Ranking / prioritization — the differentiator — ✅ DONE (2026-06-16, branch `phase-1-tauri-tracer`).** The queue is now ordered by what's actually waiting on you, each row carrying a short *why*. `core::rank` is a pure fn: `score(&AttentionItem) -> Scored { score, reason }` over category + CI + review + draft, plus `rank()` returning items in priority order (score desc, recency tiebreak, then number for a stable total order). Category sets a non-overlapping base band (needs-review > your-PR > mention); within a band, fresh green review-requests top, your-failing-CI and changes-requested rank high, drafts sink below every live item. `core::view::group` ranks once over all items then buckets by category (filtering a total order preserves within-category order), and `InboxItem` now carries `reason`, rendered as an italic line under each row. `isDraft` was already fetched in GraphQL but unused — now lifted into `AttentionItem` (`is_draft`, folded into `content_hash` so a draft→ready flip registers as Changed). No query or storage schema changes. 48 core tests, clippy clean (`-D warnings`). **Decision:** ranked *within* category, not across — keeps the grouped panel and category order intact, ranking sorts each section.
+   - **Opinionated heuristic:** surface "what's actually waiting on you" — e.g. *needs-your-review* with green CI and no approvals yet ranks top; your-PR-with-failing-CI ranks high (you must act); *mentioned-you* with recent activity next; stale items and drafts sink. Encode as an explainable score so each row can carry a short *why* (transparency is part of the wedge).
+2. **Device-flow login.** The precondition for anyone *other* than user zero — can't share a PAT. Reuses the Phase 1 unit-4 keychain entry and `resolve` precedence unchanged.
+   - **Register a public GitHub OAuth App** (one-time, external) for a non-secret `client_id` — same model as the `gh` CLI; no embedded secret, no backend. Scopes: `repo`, `notifications`, `read:user`.
+   - **`core::auth` device flow:** `POST login/device/code` → return `user_code` + `verification_uri`; poll `login/oauth/access_token` respecting `interval`/`slow_down`/`expired`. The polling state machine is unit-testable with a mocked transport; the live network is a thin seam. On success, write the token to the **same keychain entry** so the rest of the app is unchanged.
+   - **App:** a "Sign in with GitHub" view — show the user code + open the verification URL, poll, on success store + reload the inbox. Becomes the primary onboarding; manual PAT paste stays as a dev/advanced fallback.
+3. **Settings — repos, poll frequency, notification preferences.** Most useful once others onboard; repo scope touches the core query builder, so it's real (but lower-risk) work.
+   - **`core::config`** persisted in the existing `store` meta table (or app-data JSON): repo/org scope filter, poll-interval override, per-category notification toggles.
+   - **Repo scope** feeds the `github::graphql` query builder (append `repo:`/`org:` qualifiers) — touches query construction in `core`.
+   - **Poll frequency:** the app's poll loop reads the override but **respects GitHub's floor** — `max(X-Poll-Interval, user_pref)`.
+   - **Notification prefs:** gate `core::poll::notifiable_events` by category — pure, testable.
+   - **App:** extend the ⚙ settings view with these controls.
+4. **Package + code-sign + notarize.** Gated on an Apple Developer Program membership (~$99/yr) — a money/account decision, not pure code, so it's sequenced late (sign a product worth signing). Tauri bundle config + signing identity + entitlements + `notarytool`; produces a Gatekeeper-passing `.app`/`.dmg`. Config/CI can be scaffolded before the account exists, but notarization can't complete without it.
+5. **Public OSS release.** Depends on a signed artifact (4) and a product worth shipping (1–3). Public repo, README (screenshots, install, *how it works*, privacy: token never leaves the machine), LICENSE, GitHub Releases with the signed artifact, optionally a tag-triggered release workflow.
+
+**Carried into Phase 2:**
+
+- **Badge semantics (Phase 1 unit-4 follow-up):** New/Updated badges are currently ephemeral (diff baseline advances every poll, so a badge can clear before the user sees it). If we want badges to mean "unseen since you last looked," track a separate *last-acknowledged* state (cleared on panel open / item click) distinct from the diff baseline. Fold into the ranking unit (1) or settings unit (3), or defer to Phase 3.
+- **Save-time token verification (Phase 1 unit-4 carry-forward):** `save_token` only checks non-empty; a `GET /user` probe on save would surface a bad token immediately. Natural fit alongside device-flow (unit 2), which writes the same entry.
 
 ### Phase 3 — Monetization-ready (later)
 

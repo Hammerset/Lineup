@@ -168,6 +168,13 @@ h2 {
   color: var(--warn);
 }
 
+.reason {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: italic;
+}
+
 .review {
   padding: 1px 6px;
   border-radius: 6px;

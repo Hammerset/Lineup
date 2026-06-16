@@ -27,6 +27,7 @@ function itemRow(item) {
         <span class="ci ci-${item.ci}" title="${escapeHtml(item.ci_label)}">${CI_ICON[item.ci] || "?"}</span>
         <span class="review review-${item.review}">${escapeHtml(item.review_label)}</span>
       </div>
+      ${item.reason ? `<div class="reason">${escapeHtml(item.reason)}</div>` : ""}
     </button>`;
 }
 

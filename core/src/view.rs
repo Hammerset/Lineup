@@ -3,6 +3,7 @@
 
 use crate::diff::{Change, ChangeKind};
 use crate::model::{AttentionItem, Category, PrKey, ReviewState};
+use crate::rank::{self, Scored};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -27,6 +28,8 @@ pub struct InboxItem {
     pub is_new: bool,
     /// Surfaced before but moved since the last poll — badge it.
     pub changed: bool,
+    /// Short, explainable why-this-rank, shown on the row.
+    pub reason: String,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -42,17 +45,19 @@ pub struct Inbox {
     pub total: usize,
 }
 
-/// Groups items by category in canonical order, dropping empty categories, and
-/// folds in the diff result so the UI can badge new and changed PRs.
+/// Groups items by category in canonical order, dropping empty categories,
+/// ranks each group so the most attention-worthy PR sits on top, and folds in
+/// the diff result so the UI can badge new and changed PRs.
 pub fn group(items: &[AttentionItem], changes: &[Change]) -> Inbox {
     let by_key: HashMap<&PrKey, ChangeKind> =
         changes.iter().map(|c| (&c.key, c.kind)).collect();
+    let ranked = rank::rank(items);
     let mut groups = Vec::new();
     for category in CATEGORY_ORDER {
-        let in_cat: Vec<InboxItem> = items
+        let in_cat: Vec<InboxItem> = ranked
             .iter()
-            .filter(|it| it.category == category)
-            .map(|it| to_item(it, by_key.get(&it.key()).copied()))
+            .filter(|(it, _)| it.category == category)
+            .map(|(it, scored)| to_item(it, by_key.get(&it.key()).copied(), scored.clone()))
             .collect();
         if in_cat.is_empty() {
             continue;
@@ -82,7 +87,7 @@ fn review_label(it: &AttentionItem) -> String {
     }
 }
 
-fn to_item(it: &AttentionItem, change: Option<ChangeKind>) -> InboxItem {
+fn to_item(it: &AttentionItem, change: Option<ChangeKind>, scored: Scored) -> InboxItem {
     InboxItem {
         repo: it.repo.clone(),
         number: it.number,
@@ -95,6 +100,7 @@ fn to_item(it: &AttentionItem, change: Option<ChangeKind>) -> InboxItem {
         updated_at: it.updated_at.clone(),
         is_new: change == Some(ChangeKind::New),
         changed: change == Some(ChangeKind::Changed),
+        reason: scored.reason,
     }
 }
 
@@ -113,6 +119,7 @@ mod tests {
             ci: CiState::Success,
             review: ReviewState::Approved,
             approvals: 1,
+            is_draft: false,
             updated_at: "2026-06-16T00:00:00Z".into(),
             source_reason: "r".into(),
         }
@@ -170,6 +177,21 @@ mod tests {
         let plain = group(&items, &[]);
         let row = &plain.groups[0].items[0];
         assert!(!row.is_new && !row.changed);
+    }
+
+    #[test]
+    fn ranks_within_category_and_surfaces_the_reason() {
+        let mut failing = item(1, Category::NeedsReview);
+        failing.ci = CiState::Failure;
+        failing.review = ReviewState::ReviewRequired;
+        let mut green = item(2, Category::NeedsReview);
+        green.ci = CiState::Success;
+        green.review = ReviewState::ReviewRequired;
+
+        let inbox = group(&[failing, green], &[]);
+        let rows = &inbox.groups[0].items;
+        assert_eq!(rows[0].number, 2, "green review request ranks above failing");
+        assert_eq!(rows[0].reason, "Ready for your review — CI green");
     }
 
     #[test]

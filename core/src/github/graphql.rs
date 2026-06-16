@@ -114,6 +114,7 @@ fn node_to_item(node: &Value, category: Category, query: &str) -> Option<Attenti
         ci: CiState::from_rollup_state(rollup),
         review: ReviewState::from_review_counts(approvals, changes_requested),
         approvals,
+        is_draft: node.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
         updated_at: node.get("updatedAt").and_then(Value::as_str).unwrap_or_default().to_string(),
         source_reason: format!("graphql-search: {query}"),
     })

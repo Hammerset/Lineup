@@ -119,6 +119,7 @@ mod tests {
             ci,
             review: ReviewState::ReviewRequired,
             approvals: 0,
+            is_draft: false,
             updated_at: updated_at.into(),
             source_reason: "r".into(),
         }

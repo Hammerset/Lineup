@@ -8,5 +8,6 @@ pub mod inbox;
 pub mod model;
 pub mod poll;
 pub mod print;
+pub mod rank;
 pub mod store;
 pub mod view;

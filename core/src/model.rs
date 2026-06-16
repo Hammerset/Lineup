@@ -164,6 +164,8 @@ pub struct AttentionItem {
     /// Number of distinct reviewers whose latest review is an approval — drives
     /// the "N approvals" label so the UI never shows a bare "unknown".
     pub approvals: u32,
+    /// A draft PR isn't asking for action yet — the ranker sinks it.
+    pub is_draft: bool,
     /// RFC3339 timestamp, kept as-is from the source.
     pub updated_at: String,
     /// The raw signal that surfaced this item, verbatim from the source.
@@ -187,6 +189,7 @@ impl AttentionItem {
         self.ci.key().hash(&mut h);
         self.review.key().hash(&mut h);
         self.approvals.hash(&mut h);
+        self.is_draft.hash(&mut h);
         h.finish() as i64
     }
 }
@@ -240,6 +243,7 @@ mod tests {
             ci: CiState::None,
             review: ReviewState::Unknown,
             approvals: 0,
+            is_draft: false,
             updated_at: "2026-06-16T00:00:00Z".into(),
             source_reason: "review_requested".into(),
         }

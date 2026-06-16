@@ -118,6 +118,7 @@ fn search_items(json: &Value, category: Category, query: &str) -> Vec<AttentionI
                 ci: CiState::Unknown,
                 review: ReviewState::Unknown,
                 approvals: 0,
+                is_draft: false,
                 updated_at: it.get("updated_at").and_then(Value::as_str).unwrap_or_default().to_string(),
                 source_reason: format!("rest-search: {query}"),
             })
@@ -151,6 +152,7 @@ fn notification_items(json: &Value) -> Vec<((String, u64), AttentionItem)> {
             ci: CiState::Unknown,
             review: ReviewState::Unknown,
             approvals: 0,
+            is_draft: false,
             updated_at: thread.get("updated_at").and_then(Value::as_str).unwrap_or_default().to_string(),
             source_reason: format!("notification: {reason}"),
         };
