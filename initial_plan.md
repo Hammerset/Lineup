@@ -1,0 +1,161 @@
+# PR Inbox — Project Brief
+
+> A macOS menu-bar app that surfaces the GitHub pull requests and threads waiting on **you**, ranked by what actually needs attention. Open source, personal-first, with a monetization path left open.
+
+This file is the working context for the project. Read it on launch. Keep it updated as decisions change.
+
+-----
+
+## What we’re building (v1)
+
+A **macOS menu-bar (tray) app** that shows, at a glance, the GitHub activity that needs the current user’s attention:
+
+- PRs where you’ve been **requested as a reviewer**
+- Threads/PRs where you were **@-mentioned**
+- **New comments** on PRs you’re involved in
+- Your own PRs that have new activity
+
+Flow: **new event → native macOS notification → click → opens the PR on GitHub.**
+
+The panel groups items by category (*needs your review / mentioned you / your PRs with activity*) and shows **CI status and approval state inline**, so you don’t have to click through to know where things stand.
+
+-----
+
+## Locked decisions
+
+|Decision    |Choice                                                                  |Rationale                                                                         |
+|------------|------------------------------------------------------------------------|----------------------------------------------------------------------------------|
+|Form factor |macOS menu-bar app                                                      |Always-visible, low-friction, matches how the event will reach for it             |
+|Scope v1    |**Triage only** (see + notify + open)                                   |Act-in-place (approve/comment) deferred to keep v1 shippable                      |
+|Backend     |**None for v1**                                                         |Desktop client talks straight to GitHub with the user’s own token                 |
+|Distribution|Shareable from day one (each user logs in with their own GitHub account)|“Shareable” = distributable app, not a hosted service                             |
+|Hosts       |**GitHub only**                                                         |GitLab/Bitbucket explicitly deferred                                              |
+|Stack       |**Tauri (Rust core + web UI)**                                          |“Learn something new” goal; portable UI; gentle Rust on-ramp; cross-platform later|
+|Project type|Open source                                                             |Free personal app = top of funnel; team features = future paid layer              |
+
+-----
+
+## Non-goals (v1) — do NOT build these yet
+
+- No hosted backend / servers
+- No webhooks (we poll instead)
+- No GitLab / Bitbucket
+- No act-in-place (approve, comment, merge from the app)
+- No team dashboards, Slack, analytics, review-load balancing
+- No cross-platform builds (macOS only for now)
+
+These are deliberately deferred. Phase 3 reintroduces several as the paid layer.
+
+-----
+
+## Architecture principle
+
+**Keep a clean `core` separate from the `ui` shell.** The core (auth + GitHub client + diffing + prioritization logic) must be able to run *without* the desktop UI, so it can later run server-side for a hosted team tier. The UI shell should be a thin consumer of the core.
+
+Rough shape:
+
+```
+/core        # Rust: GitHub client, auth, polling, diff engine, ranking
+/app         # Tauri shell: tray, native notifications, settings UI (web)
+```
+
+### Key technical notes
+
+- **Auth:** start with a Personal Access Token (for the developer’s own use). Then add GitHub **device flow** for everyone else — same mechanism the `gh` CLI uses, no embedded secrets, no backend.
+- **Token storage:** OS keychain (never plaintext on disk).
+- **Data source:** *Undecided — Phase 0 spikes both and measures before committing.* Two candidate spines: (a) **GraphQL search-led** (`review-requested:@me` / `mentions:@me` / `author:@me`), which returns CI + approval state in one round trip; (b) **REST Notifications API** event stream, enriched per-PR for CI + approval. They have complementary blind spots (search: consistency lag, 1000-result cap, text-only mentions; notifications: subscription-gated, no inline state), which is why the spike runs both and diffs the results.
+- **Polling:** respect GitHub’s poll-interval header; use **ETags / conditional requests** to stay within rate limits and avoid redundant fetches.
+- **Diffing:** persist last-seen state locally (SQLite) and diff against it to decide when to fire a notification.
+
+-----
+
+## Phased plan
+
+### Phase 0 — Spike (a weekend) — **DO THIS FIRST**
+
+De-risk the whole project before any UI. Plain Rust program, developer’s own PAT (`GITHUB_TOKEN` env). **This is a comparison spike, not a single implementation:** build two probes against the same normalized model, run both, and print a diff report so the data-source architecture is chosen on real numbers — not a guess.
+
+**Goal:** confirm we can get the data we care about — *including CI status and approval state* — cleanly and within rate limits, and learn which source is authoritative for each category.
+
+#### Shared foundation (seeds the future `core` crate)
+
+- `reqwest` HTTP client; PAT read from `GITHUB_TOKEN`.
+- One normalized domain type both probes emit, so their output is directly comparable:
+  - `AttentionItem { repo, number, title, url, category, ci: CiState, review: ReviewState, updated_at, source_reason }`
+- A **quota instrument**: every probe reports requests made, rate-limit consumed (`x-ratelimit-used` for REST; `rateLimit { cost }` for GraphQL), and wall-clock time. This number decides the architecture.
+- Grouped terminal printer.
+
+#### Probe A — GraphQL search-led
+
+- Aliased `search(...)` queries in as few round trips as possible: `is:open is:pr review-requested:@me`, `mentions:@me`, `author:@me`.
+- Each PR node pulls `reviewDecision`, `commits(last:1){ commit { statusCheckRollup { state } } }`, `isDraft`, `updatedAt`, `repository { nameWithOwner }` — **CI + approval in one round trip.**
+- De-risks: search consistency lag, the 1000-result ceiling, and whether `mentions:@me` catches review-comment mentions.
+
+#### Probe B — notifications-led
+
+- `GET /notifications` with a conditional request (ETag / `If-Modified-Since`), respecting the poll-interval header.
+- Parse each thread’s `subject.url` → `owner/repo/number`; keep `reason` as `source_reason`.
+- **N+1 enrich** each PR: review state + check-runs / commit status. REST search (`review-requested:@me`, `mentions:@me`) fills gaps notifications miss.
+- De-risks: subscription-gated coverage, and the real rate-limit cost of per-PR enrichment.
+
+#### Deliverable — a diff report (not two lists)
+
+- Items found by **A-only**, **B-only**, and **both**.
+- Per probe: total requests, rate-limit cost, latency.
+- This report makes the “then decide” call.
+
+#### Resolved scope decisions
+
+- **CI + approval enrichment is in scope for Phase 0** — it’s the differentiator, so we confirm the hardest data is reachable before any UI investment.
+- **“Your PRs with activity” in Phase 0** = `author:@me is:open` sorted by `updatedAt`. True *new-activity* diffing (only PRs with new comments/reviews since last poll) needs the diff engine and is deferred to Phase 1.
+
+#### Suggested module layout (lifts into `core` later)
+
+```
+src/
+  auth.rs        token source (env now → keychain later)
+  model.rs       AttentionItem, CiState, ReviewState, Category
+  github/
+    graphql.rs   probe A
+    rest.rs      probe B
+    quota.rs     instrumentation
+  print.rs       grouped output + diff report
+  main.rs        run both, print comparison
+```
+
+### Phase 1 — Personal MVP (you = user zero)
+
+- Tauri tray app.
+- Rust background poller (poll interval + ETags).
+- SQLite store; diff against last-seen → detect new events.
+- Native notification → click opens the PR.
+- Tray panel grouped by category, CI + approval state shown inline.
+- Token in OS keychain.
+
+### Phase 2 — Shareable OSS release
+
+- GitHub **device-flow** login (others don’t need a PAT; still no backend).
+- Settings: which repos, poll frequency, notification preferences.
+- **Opinionated prioritization/ranking** — this is the differentiator.
+- Package, code-sign + **notarize** (note: Apple Developer Program ≈ $99/yr).
+- Public repo, README, GitHub Releases.
+
+### Phase 3 — Monetization-ready (later)
+
+- Act-in-place (approve / comment).
+- Cross-platform (Windows/Linux via the same Tauri web UI).
+- **Hosted team tier** = the paid layer: webhooks (real-time), team dashboards, Slack, analytics, review-load balancing.
+
+-----
+
+## Competitive context (why this wedge)
+
+The space is busy but fragmented. Open source: **Octobox** (browser-tab inbox), **Gitify** (menu-bar feed) — both lean “notification list,” not “prioritized personal review queue.” Commercial (mostly team-oriented / paid): Graphite, Axolo, CatLight, GitPigeon, Neat, PR Radar, Gitmore.
+
+**The gap:** a fast, opinionated, *personal* review queue that shows what’s waiting on **you**, ranked, with CI/approval state visible without a click — the thing GitHub’s own inbox does poorly. The ranking logic in Phase 2 is the defensible part.
+
+-----
+
+## First task for Claude Code
+
+Start Phase 0. Scaffold a Rust binary that authenticates with a PAT (read from an env var), queries the GitHub Notifications API and the search endpoints for review requests and mentions, and prints a clean grouped summary to the terminal. Respect rate limits with conditional requests. Keep this code structured so it can become the `core` crate later.

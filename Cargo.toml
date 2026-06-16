@@ -1,0 +1,19 @@
+[package]
+name = "pr-inbox"
+version = "0.0.0"
+edition = "2021"
+description = "Phase 0 spike: compare GitHub data sources for a personal PR review queue"
+
+[lib]
+name = "pr_inbox"
+path = "src/lib.rs"
+
+[[bin]]
+name = "spike"
+path = "src/main.rs"
+
+[dependencies]
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"

@@ -1,0 +1,184 @@
+//! Probe A — GraphQL search-led. Three aliased searches in one round trip,
+//! each PR node carrying CI + approval state inline.
+
+use crate::github::quota::Quota;
+use crate::model::{AttentionItem, Category, CiState, ReviewState};
+use anyhow::{anyhow, Context, Result};
+use reqwest::blocking::Client;
+use serde_json::Value;
+
+const ENDPOINT: &str = "https://api.github.com/graphql";
+
+/// `(alias, search query, resulting category)`.
+const SEARCHES: [(&str, &str, Category); 3] = [
+    (
+        "reviewRequested",
+        "is:open is:pr review-requested:@me",
+        Category::NeedsReview,
+    ),
+    (
+        "mentioned",
+        "is:open is:pr mentions:@me",
+        Category::MentionedYou,
+    ),
+    (
+        "authored",
+        "is:open is:pr author:@me",
+        Category::YourPrWithActivity,
+    ),
+];
+
+pub fn build_query() -> String {
+    let aliases: String = SEARCHES
+        .iter()
+        .map(|(alias, q, _)| {
+            format!(
+                "  {alias}: search(query: \"{q}\", type: ISSUE, first: 50) {{ nodes {{ ...prFields }} }}\n"
+            )
+        })
+        .collect();
+    format!(
+        "query {{\n  rateLimit {{ cost }}\n{aliases}}}\n\
+         fragment prFields on PullRequest {{\n\
+         \x20 number title url isDraft updatedAt reviewDecision\n\
+         \x20 repository {{ nameWithOwner }}\n\
+         \x20 commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}\n\
+         }}\n"
+    )
+}
+
+pub fn run(client: &Client, token: &str, quota: &mut Quota) -> Result<Vec<AttentionItem>> {
+    let body = serde_json::json!({ "query": build_query() });
+    quota.record_request();
+    let resp = client
+        .post(ENDPOINT)
+        .bearer_auth(token)
+        .header("User-Agent", "pr-inbox-spike")
+        .json(&body)
+        .send()
+        .context("graphql request failed")?;
+    let json: Value = resp.json().context("graphql response not json")?;
+    if let Some(errors) = json.get("errors") {
+        return Err(anyhow!("graphql errors: {errors}"));
+    }
+    if let Some(cost) = json
+        .pointer("/data/rateLimit/cost")
+        .and_then(Value::as_u64)
+    {
+        quota.add_consumed(cost);
+    }
+    parse_response(&json)
+}
+
+/// Maps the aliased-search response to normalized items. Pure: feed it a fixture.
+pub fn parse_response(json: &Value) -> Result<Vec<AttentionItem>> {
+    let data = json
+        .get("data")
+        .ok_or_else(|| anyhow!("graphql response missing `data`"))?;
+    let mut items = Vec::new();
+    for (alias, query, category) in SEARCHES {
+        let nodes = data
+            .pointer(&format!("/{alias}/nodes"))
+            .and_then(Value::as_array);
+        let Some(nodes) = nodes else { continue };
+        for node in nodes {
+            if let Some(item) = node_to_item(node, category, query) {
+                items.push(item);
+            }
+        }
+    }
+    Ok(items)
+}
+
+fn node_to_item(node: &Value, category: Category, query: &str) -> Option<AttentionItem> {
+    // Non-PR search hits (e.g. issues) come back as `{}` under a PullRequest fragment.
+    let number = node.get("number").and_then(Value::as_u64)?;
+    let repo = node.pointer("/repository/nameWithOwner")?.as_str()?.to_string();
+    let rollup = node
+        .pointer("/commits/nodes/0/commit/statusCheckRollup/state")
+        .and_then(Value::as_str);
+    Some(AttentionItem {
+        repo,
+        number,
+        title: node.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
+        url: node.get("url").and_then(Value::as_str).unwrap_or_default().to_string(),
+        category,
+        ci: CiState::from_rollup_state(rollup),
+        review: ReviewState::from_review_decision(
+            node.get("reviewDecision").and_then(Value::as_str),
+        ),
+        updated_at: node.get("updatedAt").and_then(Value::as_str).unwrap_or_default().to_string(),
+        source_reason: format!("graphql-search: {query}"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_includes_all_three_searches() {
+        let q = build_query();
+        assert!(q.contains("review-requested:@me"));
+        assert!(q.contains("mentions:@me"));
+        assert!(q.contains("author:@me"));
+        assert!(q.contains("statusCheckRollup"));
+    }
+
+    #[test]
+    fn parses_pr_nodes_with_ci_and_review() {
+        let json = serde_json::json!({
+            "data": {
+                "reviewRequested": { "nodes": [{
+                    "number": 12,
+                    "title": "Fix the thing",
+                    "url": "https://github.com/o/r/pull/12",
+                    "isDraft": false,
+                    "updatedAt": "2026-06-16T10:00:00Z",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": { "nameWithOwner": "o/r" },
+                    "commits": { "nodes": [{ "commit": {
+                        "statusCheckRollup": { "state": "FAILURE" }
+                    }}]}
+                }]},
+                "mentioned": { "nodes": [] },
+                "authored": { "nodes": [] }
+            }
+        });
+        let items = parse_response(&json).unwrap();
+        assert_eq!(items.len(), 1);
+        let it = &items[0];
+        assert_eq!(it.repo, "o/r");
+        assert_eq!(it.number, 12);
+        assert_eq!(it.category, Category::NeedsReview);
+        assert_eq!(it.ci, CiState::Failure);
+        assert_eq!(it.review, ReviewState::ReviewRequired);
+        assert_eq!(it.source_reason, "graphql-search: is:open is:pr review-requested:@me");
+    }
+
+    #[test]
+    fn skips_non_pr_nodes_and_handles_missing_rollup() {
+        let json = serde_json::json!({
+            "data": {
+                "reviewRequested": { "nodes": [
+                    {},
+                    {
+                        "number": 5,
+                        "title": "t",
+                        "url": "u",
+                        "updatedAt": "2026-06-16T10:00:00Z",
+                        "reviewDecision": null,
+                        "repository": { "nameWithOwner": "o/r" },
+                        "commits": { "nodes": [{ "commit": { "statusCheckRollup": null }}]}
+                    }
+                ]},
+                "mentioned": { "nodes": [] },
+                "authored": { "nodes": [] }
+            }
+        });
+        let items = parse_response(&json).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].ci, CiState::None);
+        assert_eq!(items[0].review, ReviewState::Unknown);
+    }
+}
