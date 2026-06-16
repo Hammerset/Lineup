@@ -88,20 +88,27 @@ struct AuthStatus {
     configured: bool,
     /// `"keychain"`, `"env"`, or `null` when no token resolves.
     source: Option<&'static str>,
+    /// The GitHub login the token belongs to, when it verifies — lets the UI
+    /// show "Signed in as X" and a sign-out affordance instead of the sign-in
+    /// button. `null` if no token, or a token that no longer authenticates.
+    login: Option<String>,
 }
 
 #[tauri::command]
-fn auth_status() -> AuthStatus {
-    match lineup_core::auth::resolve_with_source() {
-        Ok((_, source)) => AuthStatus {
+async fn auth_status() -> AuthStatus {
+    tauri::async_runtime::spawn_blocking(|| match lineup_core::auth::resolve_with_source() {
+        Ok((token, source)) => AuthStatus {
             configured: true,
             source: Some(match source {
                 TokenSource::Keychain => "keychain",
                 TokenSource::Env => "env",
             }),
+            login: device::verify(&lineup_core::github::client(), &token).ok(),
         },
-        Err(_) => AuthStatus { configured: false, source: None },
-    }
+        Err(_) => AuthStatus { configured: false, source: None, login: None },
+    })
+    .await
+    .unwrap_or(AuthStatus { configured: false, source: None, login: None })
 }
 
 /// Verifies the token against GitHub before storing it, so a bad token fails at

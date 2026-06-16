@@ -72,16 +72,27 @@ const settingsStatus = document.getElementById("settings-status");
 const settingsFeedback = document.getElementById("settings-feedback");
 const tokenInput = document.getElementById("token-input");
 
-const SOURCE_LABEL = {
-  keychain: "Token stored in your macOS keychain.",
-  env: "Using the GITHUB_TOKEN environment variable. Save one here to store it in the keychain.",
+const signinView = document.getElementById("signin");
+const signedInView = document.getElementById("signed-in");
+
+const SOURCE_NOTE = {
+  keychain: " (stored in your macOS keychain)",
+  env: " (via the GITHUB_TOKEN environment variable)",
 };
 
 async function refreshStatus() {
+  settingsStatus.textContent = "Checking…";
   const status = await invoke("auth_status");
-  settingsStatus.textContent = status.configured
-    ? SOURCE_LABEL[status.source]
-    : "No token set — Lineup can't reach GitHub until you add one.";
+  const signedIn = Boolean(status.login);
+  signinView.hidden = signedIn;
+  signedInView.hidden = !signedIn;
+  if (signedIn) {
+    settingsStatus.textContent = `Signed in as ${status.login}${SOURCE_NOTE[status.source] || ""}.`;
+  } else if (status.configured) {
+    settingsStatus.textContent = "A token is set but GitHub didn't accept it — sign in again.";
+  } else {
+    settingsStatus.textContent = "Not signed in — Lineup can't reach GitHub until you sign in.";
+  }
 }
 
 function openSettings() {
@@ -206,14 +217,17 @@ listen("device-login", async (e) => {
   }
 });
 
-document.getElementById("token-clear").addEventListener("click", async () => {
+async function signOut() {
   try {
     await invoke("clear_token");
-    settingsFeedback.textContent = "Cleared.";
+    settingsFeedback.textContent = "Signed out.";
     await refreshStatus();
   } catch (e) {
     settingsFeedback.textContent = String(e);
   }
-});
+}
+
+document.getElementById("signout").addEventListener("click", signOut);
+document.getElementById("token-clear").addEventListener("click", signOut);
 
 load();
