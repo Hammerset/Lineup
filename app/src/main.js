@@ -98,6 +98,7 @@ async function refreshStatus() {
 function openSettings() {
   app.hidden = true;
   settings.hidden = false;
+  refresh.hidden = true;
   settingsToggle.textContent = "←";
   settingsToggle.title = "Back";
   settingsFeedback.textContent = "";
@@ -110,6 +111,7 @@ function openSettings() {
 function closeSettings() {
   settings.hidden = true;
   app.hidden = false;
+  refresh.hidden = false;
   settingsToggle.textContent = "⚙";
   settingsToggle.title = "Settings";
 }
