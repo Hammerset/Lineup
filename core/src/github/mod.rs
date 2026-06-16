@@ -1,4 +1,5 @@
 pub mod graphql;
+pub mod notifications;
 pub mod quota;
 pub mod rest;
 

@@ -1,26 +1,73 @@
 //! Tauri shell — a thin consumer of `pr_inbox_core`. It owns the menu-bar tray,
 //! the panel window, and two commands: fetch the queue, open a PR in the browser.
 
+use pr_inbox_core::poll::NotifyEvent;
 use pr_inbox_core::view::Inbox;
+use std::path::PathBuf;
+use std::time::Duration;
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager,
+    AppHandle, Emitter, Manager,
 };
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_positioner::{Position, WindowExt};
 
-/// Fetch the live queue off the UI thread (the core uses a blocking HTTP client).
 /// The snapshot DB lives in the app-data dir so the diff survives restarts.
-#[tauri::command]
-async fn get_inbox(app: tauri::AppHandle) -> Result<Inbox, String> {
+fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let db_path = dir.join("snapshot.sqlite3");
-    tauri::async_runtime::spawn_blocking(move || pr_inbox_core::inbox::fetch(&db_path))
+    Ok(dir.join("snapshot.sqlite3"))
+}
+
+/// Manual refresh (panel open / refresh button). Fetch off the UI thread — the
+/// core uses a blocking HTTP client.
+#[tauri::command]
+async fn get_inbox(app: AppHandle) -> Result<Inbox, String> {
+    let db = db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || pr_inbox_core::inbox::fetch(&db))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
+}
+
+/// Background poller: notifications-as-change-detector decides when to escalate
+/// to a search; new/changed PRs fire native notifications and the open panel
+/// refreshes live. Sleeps the interval GitHub asks for between polls.
+fn poll_loop(app: AppHandle) {
+    loop {
+        let interval = match db_path(&app).and_then(|db| {
+            pr_inbox_core::poll::poll(&db).map_err(|e| e.to_string())
+        }) {
+            Ok(outcome) => {
+                if let Some(inbox) = &outcome.inbox {
+                    let _ = app.emit("inbox-updated", inbox);
+                }
+                for event in &outcome.events {
+                    notify(&app, event);
+                }
+                outcome.poll_interval_secs
+            }
+            Err(e) => {
+                eprintln!("poll failed: {e}");
+                pr_inbox_core::github::notifications::MIN_POLL_INTERVAL_SECS
+            }
+        };
+        std::thread::sleep(Duration::from_secs(interval));
+    }
+}
+
+/// Fires a native macOS notification. Clicking it activates the app (the
+/// notification plugin can't deep-link on macOS); the panel opens the PR.
+fn notify(app: &AppHandle, event: &NotifyEvent) {
+    let verb = if event.kind == "new" { "Needs you" } else { "Updated" };
+    let _ = app
+        .notification()
+        .builder()
+        .title(format!("{verb}: {} #{}", event.repo, event.number))
+        .body(&event.title)
+        .show();
 }
 
 #[tauri::command]
@@ -48,10 +95,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_positioner::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![get_inbox, open_url])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let handle = app.handle().clone();
+            std::thread::spawn(move || poll_loop(handle));
 
             let quit = MenuItem::with_id(app, "quit", "Quit PR Inbox", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;

@@ -1,4 +1,5 @@
 const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
 
 const app = document.getElementById("app");
 const refresh = document.getElementById("refresh");
@@ -58,4 +59,8 @@ async function load() {
 }
 
 refresh.addEventListener("click", load);
+
+// Background poller pushes a fresh inbox whenever the queue moves.
+listen("inbox-updated", (e) => render(e.payload));
+
 load();

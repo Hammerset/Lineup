@@ -30,10 +30,37 @@ impl Store {
                 updated_at   TEXT    NOT NULL,
                 content_hash INTEGER NOT NULL,
                 PRIMARY KEY (repo, number)
+            );
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );",
         )
         .context("create snapshot schema")?;
         Ok(Store { conn })
+    }
+
+    /// Reads a small key/value setting — used to carry the notifications ETag,
+    /// poll interval, and the primed flag between polls.
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                row.get::<_, String>(0)
+            })
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other.into()),
+            })
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, value],
+        )?;
+        Ok(())
     }
 
     /// Loads the last-seen snapshot keyed by `(repo, number)`.
@@ -109,6 +136,23 @@ mod tests {
     fn fresh_db_loads_empty() {
         let store = Store::open_in_memory().unwrap();
         assert!(store.load().unwrap().is_empty());
+    }
+
+    #[test]
+    fn meta_round_trips_and_missing_is_none() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.get_meta("notifications_etag").unwrap(), None);
+        store.set_meta("notifications_etag", "\"abc123\"").unwrap();
+        assert_eq!(
+            store.get_meta("notifications_etag").unwrap(),
+            Some("\"abc123\"".to_string())
+        );
+        store.set_meta("notifications_etag", "\"def456\"").unwrap();
+        assert_eq!(
+            store.get_meta("notifications_etag").unwrap(),
+            Some("\"def456\"".to_string()),
+            "set overwrites"
+        );
     }
 
     #[test]
