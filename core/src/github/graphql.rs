@@ -77,6 +77,10 @@ pub fn parse_response(json: &Value) -> Result<Vec<AttentionItem>> {
         .get("data")
         .ok_or_else(|| anyhow!("graphql response missing `data`"))?;
     let mut items = Vec::new();
+    // A PR can match more than one search (e.g. mentioned on one you authored).
+    // The snapshot is keyed by `(repo, number)`, so collapse to one item — the
+    // first search wins, which prioritizes needs-review > mentioned > your-PRs.
+    let mut seen = std::collections::HashSet::new();
     for (alias, query, category) in SEARCHES {
         let nodes = data
             .pointer(&format!("/{alias}/nodes"))
@@ -84,7 +88,9 @@ pub fn parse_response(json: &Value) -> Result<Vec<AttentionItem>> {
         let Some(nodes) = nodes else { continue };
         for node in nodes {
             if let Some(item) = node_to_item(node, category, query) {
-                items.push(item);
+                if seen.insert(item.key()) {
+                    items.push(item);
+                }
             }
         }
     }
@@ -179,6 +185,25 @@ mod tests {
         assert_eq!(it.review, ReviewState::Approved);
         assert_eq!(it.approvals, 2);
         assert_eq!(it.source_reason, "graphql-search: is:open is:pr review-requested:@me");
+    }
+
+    #[test]
+    fn dedups_a_pr_surfaced_by_multiple_searches_first_category_wins() {
+        let node = serde_json::json!({
+            "number": 9, "title": "t", "url": "u", "updatedAt": "t",
+            "latestReviews": { "nodes": [] }, "repository": { "nameWithOwner": "o/r" },
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": null }}]}
+        });
+        let json = serde_json::json!({
+            "data": {
+                "reviewRequested": { "nodes": [node] },
+                "mentioned": { "nodes": [node] },
+                "authored": { "nodes": [] }
+            }
+        });
+        let items = parse_response(&json).unwrap();
+        assert_eq!(items.len(), 1, "same PR in two searches collapses to one");
+        assert_eq!(items[0].category, Category::NeedsReview, "first search wins");
     }
 
     #[test]
