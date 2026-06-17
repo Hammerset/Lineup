@@ -21,3 +21,9 @@ A PR surfaced by one probe but missed entirely by the other. The "who has better
 
 ### Interpretation gap
 A PR surfaced by *both* probes, but where they disagree on Category, CI state, or review state. The "who is more authoritative" signal — and the harder, more interesting Phase 0 finding.
+
+### Unseen
+An AttentionItem with noteworthy activity — its first appearance, or a change since — that the user has not yet acknowledged. Deliberately distinct from the last-seen diff baseline: an item stays Unseen across any number of polls until the user acts, so a background poll can never silently mark it seen. Muted categories are never Unseen. Drives the menu-bar dot and the per-row mark.
+
+### Acknowledge
+The user action that clears an item's Unseen state: opening the PR from its row (clears that one) or *Clear all* (clears every item at once). Loads, fetches, and background polls never Acknowledge — only a deliberate user action does. A subsequent change to an acknowledged item makes it Unseen again.

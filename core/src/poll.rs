@@ -38,6 +38,9 @@ pub struct PollOutcome {
     pub inbox: Option<Inbox>,
     pub events: Vec<NotifyEvent>,
     pub poll_interval_secs: u64,
+    /// How many PRs are unseen now — set on every path (even the cheap 304 one)
+    /// so the shell can keep the menu-bar dot in sync without re-fetching.
+    pub unseen_count: usize,
 }
 
 /// Turns the diff into the notification feed. `primed` guards the cold start:
@@ -103,14 +106,16 @@ pub fn poll(db_path: &Path) -> Result<PollOutcome> {
             inbox: None,
             events: Vec::new(),
             poll_interval_secs,
+            unseen_count: store.load_unseen()?.len(),
         });
     }
 
-    let Collected { items, changes, .. } = collect(&client, &token, &mut store, &mut quota)?;
+    let Collected { items, changes, unseen } = collect(&client, &token, &mut store, &mut quota)?;
     let events = notifiable_events(&items, &changes, primed, &config);
     store.set_meta(PRIMED_KEY, "1")?;
     Ok(PollOutcome {
-        inbox: Some(group(&items, &changes)),
+        unseen_count: unseen.len(),
+        inbox: Some(group(&items, &unseen)),
         events,
         poll_interval_secs,
     })

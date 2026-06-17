@@ -25,15 +25,58 @@ fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("snapshot.sqlite3"))
 }
 
+/// Swaps the menu-bar icon between the plain glyph and the dotted variant. The
+/// dot is the only signal that unacknowledged activity is waiting — kept as a
+/// subtle indicator, never a count.
+fn set_tray_dot(app: &AppHandle, active: bool) {
+    let bytes: &[u8] = if active {
+        include_bytes!("../icons/tray-active.png")
+    } else {
+        include_bytes!("../icons/tray.png")
+    };
+    if let (Some(tray), Ok(icon)) = (app.tray_by_id("main"), Image::from_bytes(bytes)) {
+        let _ = tray.set_icon(Some(icon));
+        let _ = tray.set_icon_as_template(true);
+    }
+}
+
 /// Manual refresh (panel open / refresh button). Fetch off the UI thread — the
 /// core uses a blocking HTTP client.
 #[tauri::command]
 async fn get_inbox(app: AppHandle) -> Result<Inbox, String> {
     let db = db_path(&app)?;
-    tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::fetch(&db))
+    let inbox = tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::fetch(&db))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    set_tray_dot(&app, inbox.unseen_count > 0);
+    Ok(inbox)
+}
+
+/// The user opened a PR from its row — acknowledge it, clearing its dot. Returns
+/// the remaining unseen count so the frontend can update the header.
+#[tauri::command]
+async fn acknowledge(app: AppHandle, repo: String, number: u64) -> Result<usize, String> {
+    let db = db_path(&app)?;
+    let count =
+        tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::acknowledge(&db, &repo, number))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    set_tray_dot(&app, count > 0);
+    Ok(count)
+}
+
+/// Clear all — empties the unseen set and turns the dot off.
+#[tauri::command]
+async fn clear_unseen(app: AppHandle) -> Result<usize, String> {
+    let db = db_path(&app)?;
+    let count = tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::clear_unseen(&db))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    set_tray_dot(&app, count > 0);
+    Ok(count)
 }
 
 /// Background poller: notifications-as-change-detector decides when to escalate
@@ -45,6 +88,7 @@ fn poll_loop(app: AppHandle) {
             lineup_core::poll::poll(&db).map_err(|e| e.to_string())
         }) {
             Ok(outcome) => {
+                set_tray_dot(&app, outcome.unseen_count > 0);
                 if let Some(inbox) = &outcome.inbox {
                     let _ = app.emit("inbox-updated", inbox);
                 }
@@ -224,6 +268,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             get_inbox,
+            acknowledge,
+            clear_unseen,
             open_url,
             auth_status,
             save_token,

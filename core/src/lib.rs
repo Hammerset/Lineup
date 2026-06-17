@@ -11,4 +11,5 @@ pub mod poll;
 pub mod print;
 pub mod rank;
 pub mod store;
+pub mod unseen;
 pub mod view;

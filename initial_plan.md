@@ -155,17 +155,17 @@ Phase 1 is too large for one unit. The architecture principle (clean `core`, thi
 - **Derive review state from actual approval / changes-requested counts**, not `reviewDecision` (which is `null` unless branch protection requires review — it read "unknown" for most real PRs). Show "0 approvals" over "unknown".
 - **Notifications is the change detector, search is the source of truth.** Use the notifications stream (with ETag + `X-Poll-Interval`, both confirmed working) to learn *which* PRs changed since last poll; keep search authoritative for queue contents and inline state. Notifications alone is subscription noise and can't express category.
 
-### Phase 2 — Shareable OSS release
+### Phase 2 — Shareable (value-first, pre-release)
 
 The spec (preserved as the goal this phase is built to):
 
 - GitHub **device-flow** login (others don’t need a PAT; still no backend).
 - Settings: which repos, poll frequency, notification preferences.
 - **Opinionated prioritization/ranking** — this is the differentiator.
-- Package, code-sign + **notarize** (note: Apple Developer Program ≈ $99/yr).
-- Public repo, README, GitHub Releases.
 
-**Decomposition (ordered — value-first, then ship).** Same principle as Phase 1: keep the logic in `core`, keep the shell thin, each unit a vertical slice. Sequencing is dependency- and value-driven: ship the differentiator while you're user zero (no external deps), then unblock other users (login → settings), then gate distribution on the paid Apple step, then publish.
+Packaging, code-signing/notarization, and the public OSS release are **deferred to the optional Phase 2.5** below — we're not ready to release yet, so we build the product worth shipping first and gate distribution separately.
+
+**Decomposition (ordered — value-first).** Same principle as Phase 1: keep the logic in `core`, keep the shell thin, each unit a vertical slice. Sequencing is dependency- and value-driven: ship the differentiator while you're user zero (no external deps), then unblock other users (login → settings).
 
 1. **Ranking / prioritization — the differentiator — ✅ DONE (2026-06-16, branch `phase-1-tauri-tracer`).** The queue is now ordered by what's actually waiting on you, each row carrying a short *why*. `core::rank` is a pure fn: `score(&AttentionItem) -> Scored { score, reason }` over category + CI + review + draft, plus `rank()` returning items in priority order (score desc, recency tiebreak, then number for a stable total order). Category sets a non-overlapping base band (needs-review > your-PR > mention); within a band, fresh green review-requests top, your-failing-CI and changes-requested rank high, drafts sink below every live item. `core::view::group` ranks once over all items then buckets by category (filtering a total order preserves within-category order), and `InboxItem` now carries `reason`, rendered as an italic line under each row. `isDraft` was already fetched in GraphQL but unused — now lifted into `AttentionItem` (`is_draft`, folded into `content_hash` so a draft→ready flip registers as Changed). No query or storage schema changes. 48 core tests, clippy clean (`-D warnings`). **Decision:** ranked *within* category, not across — keeps the grouped panel and category order intact, ranking sorts each section.
    - **Opinionated heuristic:** surface "what's actually waiting on you" — e.g. *needs-your-review* with green CI and no approvals yet ranks top; your-PR-with-failing-CI ranks high (you must act); *mentioned-you* with recent activity next; stale items and drafts sink. Encode as an explainable score so each row can carry a short *why* (transparency is part of the wedge).
@@ -178,13 +178,17 @@ The spec (preserved as the goal this phase is built to):
    - **Poll frequency:** the app's poll loop reads the override but **respects GitHub's floor** — `max(X-Poll-Interval, user_pref)`.
    - **Notification prefs:** gate `core::poll::notifiable_events` by category — pure, testable.
    - **App:** extend the ⚙ settings view with these controls.
-4. **Package + code-sign + notarize.** Gated on an Apple Developer Program membership (~$99/yr) — a money/account decision, not pure code, so it's sequenced late (sign a product worth signing). Tauri bundle config + signing identity + entitlements + `notarytool`; produces a Gatekeeper-passing `.app`/`.dmg`. Config/CI can be scaffolded before the account exists, but notarization can't complete without it.
-5. **Public OSS release.** Depends on a signed artifact (4) and a product worth shipping (1–3). Public repo, README (screenshots, install, *how it works*, privacy: token never leaves the machine), LICENSE, GitHub Releases with the signed artifact, optionally a tag-triggered release workflow.
-
 **Carried into Phase 2:**
 
-- **Badge semantics (Phase 1 unit-4 follow-up):** New/Updated badges are currently ephemeral (diff baseline advances every poll, so a badge can clear before the user sees it). If we want badges to mean "unseen since you last looked," track a separate *last-acknowledged* state (cleared on panel open / item click) distinct from the diff baseline. Fold into the ranking unit (1) or settings unit (3), or defer to Phase 3.
+- **Badge semantics (Phase 1 unit-4 follow-up) — ✅ DECIDED (2026-06-17, see `docs/adr/0001`).** New/Updated badges were ephemeral (diff baseline advances every poll). Resolved: a separate persisted **Unseen set** (own SQLite table, decoupled from the diff baseline), populated by New ∪ Changed minus muted categories (no `primed` gate, so the first fetch lights it), cleared only by deliberate [[Acknowledge]] — click a row (opens the PR + acks it) or *Clear all*; loads/polls never clear. Surfaced as a subtle menu-bar dot (icon swap, no count), a single per-row unseen dot, and a Clear-all + subtle count in the panel header. A post-ack change re-surfaces the item. Implementation pending — next build unit.
 - **Save-time token verification (Phase 1 unit-4 carry-forward) — ✅ DONE in unit 2.** `save_token` now runs a `GET /user` probe (`device::verify`) before storing, surfacing a bad token immediately with the login it belongs to.
+
+### Phase 2.5 — Release (optional, later)
+
+**Not started — deferred until we're ready to release.** Everything here is distribution work, not product work; it adds no value to user zero and is gated on a paid Apple account, so it sits behind the value-first Phase 2 units. Pick it up only when the product is worth shipping publicly.
+
+1. **Package + code-sign + notarize.** Gated on an Apple Developer Program membership (~$99/yr) — a money/account decision, not pure code. Tauri bundle config + signing identity + entitlements + `notarytool`; produces a Gatekeeper-passing `.app`/`.dmg`. Config/CI can be scaffolded before the account exists, but notarization can't complete without it.
+2. **Public OSS release.** Depends on a signed artifact (1) and a product worth shipping (Phase 2). Public repo, README (screenshots, install, *how it works*, privacy: token never leaves the machine), LICENSE, GitHub Releases with the signed artifact, optionally a tag-triggered release workflow.
 
 ### Phase 3 — Monetization-ready (later)
 

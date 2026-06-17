@@ -3,6 +3,7 @@ const { listen } = window.__TAURI__.event;
 
 const app = document.getElementById("app");
 const refresh = document.getElementById("refresh");
+const clearAll = document.getElementById("clear-all");
 
 const CI_ICON = { success: "✓", failure: "✗", pending: "•", none: "–", unknown: "?" };
 
@@ -12,16 +13,11 @@ function escapeHtml(s) {
   );
 }
 
-function badge(item) {
-  if (item.is_new) return `<span class="badge badge-new">NEW</span>`;
-  if (item.changed) return `<span class="badge badge-changed">UPDATED</span>`;
-  return "";
-}
-
 function itemRow(item) {
+  const dot = item.unseen ? `<span class="unseen-dot" title="Unseen"></span>` : "";
   return `
-    <button class="item" data-url="${escapeHtml(item.url)}">
-      <div class="title">${badge(item)}${escapeHtml(item.title)}</div>
+    <button class="item${item.unseen ? " is-unseen" : ""}" data-url="${escapeHtml(item.url)}" data-repo="${escapeHtml(item.repo)}" data-number="${item.number}">
+      <div class="title">${dot}${escapeHtml(item.title)}</div>
       <div class="meta">
         <span class="repo">${escapeHtml(item.repo)} #${item.number}</span>
         <span class="ci ci-${item.ci}" title="${escapeHtml(item.ci_label)}">${CI_ICON[item.ci] || "?"}</span>
@@ -31,7 +27,13 @@ function itemRow(item) {
     </button>`;
 }
 
+function setUnseenCount(n) {
+  clearAll.hidden = !n;
+  clearAll.textContent = n ? `Clear all (${n})` : "";
+}
+
 function render(inbox) {
+  setUnseenCount(inbox.unseen_count || 0);
   if (!inbox.total) {
     app.innerHTML = `<div class="empty">Inbox zero 🎉<br /><small>Nothing waiting on you.</small></div>`;
     return;
@@ -46,8 +48,26 @@ function render(inbox) {
     )
     .join("");
   app.querySelectorAll(".item").forEach((el) =>
-    el.addEventListener("click", () => invoke("open_url", { url: el.dataset.url }))
+    el.addEventListener("click", () => openAndAck(el))
   );
+}
+
+// Opening a PR from its row is also the acknowledge action: clear its dot and
+// update the count locally (the next poll re-confirms from the persisted set).
+async function openAndAck(el) {
+  invoke("open_url", { url: el.dataset.url });
+  if (!el.classList.contains("is-unseen")) return;
+  el.classList.remove("is-unseen");
+  el.querySelector(".unseen-dot")?.remove();
+  try {
+    const remaining = await invoke("acknowledge", {
+      repo: el.dataset.repo,
+      number: Number(el.dataset.number),
+    });
+    setUnseenCount(remaining);
+  } catch (e) {
+    console.error("acknowledge failed", e);
+  }
 }
 
 async function load() {
@@ -60,6 +80,19 @@ async function load() {
 }
 
 refresh.addEventListener("click", load);
+
+clearAll.addEventListener("click", async () => {
+  try {
+    await invoke("clear_unseen");
+    setUnseenCount(0);
+    app.querySelectorAll(".item.is-unseen").forEach((el) => {
+      el.classList.remove("is-unseen");
+      el.querySelector(".unseen-dot")?.remove();
+    });
+  } catch (e) {
+    console.error("clear all failed", e);
+  }
+});
 
 // Background poller pushes a fresh inbox whenever the queue moves.
 listen("inbox-updated", (e) => render(e.payload));
