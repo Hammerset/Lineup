@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "PR Inbox",
+  "productName": "Lineup",
   "version": "0.1.0",
-  "identifier": "no.ignite.prinbox",
+  "identifier": "dev.lineup.app",
   "build": {
     "frontendDist": "../src"
   },
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "PR Inbox",
+        "title": "Lineup",
         "width": 400,
         "height": 540,
         "resizable": false,

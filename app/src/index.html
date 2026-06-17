@@ -3,13 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PR Inbox</title>
+    <title>Lineup</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <header>
-      <span class="brand">PR Inbox</span>
+      <span class="brand">Lineup</span>
       <div class="actions">
+        <button id="clear-all" title="Clear all unseen" hidden></button>
         <button id="refresh" title="Refresh">↻</button>
         <button id="settings-toggle" title="Settings">⚙</button>
       </div>
@@ -19,11 +20,15 @@
       <h2>Account</h2>
       <p class="hint" id="settings-status"></p>
 
+      <div id="signed-in" hidden>
+        <button id="signout" class="block">Sign out</button>
+      </div>
+
       <div id="signin">
         <button id="signin-start" class="primary block">Sign in with GitHub</button>
         <div id="signin-progress" hidden>
           <p class="hint">
-            Enter this code at GitHub to authorize PR Inbox:
+            Enter this code at GitHub to authorize Lineup:
           </p>
           <div class="user-code" id="signin-code"></div>
           <div class="settings-buttons">
@@ -47,6 +52,37 @@
           <button id="token-clear">Clear</button>
         </div>
       </details>
+
+      <h2>Preferences</h2>
+
+      <label class="field">
+        Repositories &amp; orgs
+        <textarea
+          id="scope-input"
+          rows="3"
+          placeholder="owner/repo or owner — one per line. Empty = everything you can see."
+        ></textarea>
+      </label>
+
+      <label class="field">
+        Poll every
+        <span class="inline">
+          <input id="poll-input" type="number" min="1" step="1" placeholder="auto" />
+          minutes
+        </span>
+        <span class="hint">GitHub's minimum interval still applies.</span>
+      </label>
+
+      <fieldset class="field">
+        <legend>Notify me about</legend>
+        <label><input type="checkbox" class="notify-cat" value="needs_review" /> Needs your review</label>
+        <label><input type="checkbox" class="notify-cat" value="your_prs" /> Your PRs with activity</label>
+        <label><input type="checkbox" class="notify-cat" value="mentioned" /> Mentions</label>
+      </fieldset>
+
+      <div class="settings-buttons">
+        <button id="prefs-save" class="primary">Save preferences</button>
+      </div>
 
       <p class="hint" id="settings-feedback"></p>
     </section>

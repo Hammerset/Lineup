@@ -3,6 +3,7 @@ const { listen } = window.__TAURI__.event;
 
 const app = document.getElementById("app");
 const refresh = document.getElementById("refresh");
+const clearAll = document.getElementById("clear-all");
 
 const CI_ICON = { success: "✓", failure: "✗", pending: "•", none: "–", unknown: "?" };
 
@@ -12,16 +13,11 @@ function escapeHtml(s) {
   );
 }
 
-function badge(item) {
-  if (item.is_new) return `<span class="badge badge-new">NEW</span>`;
-  if (item.changed) return `<span class="badge badge-changed">UPDATED</span>`;
-  return "";
-}
-
 function itemRow(item) {
+  const dot = item.unseen ? `<span class="unseen-dot" title="Unseen"></span>` : "";
   return `
-    <button class="item" data-url="${escapeHtml(item.url)}">
-      <div class="title">${badge(item)}${escapeHtml(item.title)}</div>
+    <button class="item${item.unseen ? " is-unseen" : ""}" data-url="${escapeHtml(item.url)}" data-repo="${escapeHtml(item.repo)}" data-number="${item.number}">
+      <div class="title">${dot}${escapeHtml(item.title)}</div>
       <div class="meta">
         <span class="repo">${escapeHtml(item.repo)} #${item.number}</span>
         <span class="ci ci-${item.ci}" title="${escapeHtml(item.ci_label)}">${CI_ICON[item.ci] || "?"}</span>
@@ -31,7 +27,13 @@ function itemRow(item) {
     </button>`;
 }
 
+function setUnseenCount(n) {
+  clearAll.hidden = !n;
+  clearAll.textContent = n ? `Clear all (${n})` : "";
+}
+
 function render(inbox) {
+  setUnseenCount(inbox.unseen_count || 0);
   if (!inbox.total) {
     app.innerHTML = `<div class="empty">Inbox zero 🎉<br /><small>Nothing waiting on you.</small></div>`;
     return;
@@ -46,8 +48,26 @@ function render(inbox) {
     )
     .join("");
   app.querySelectorAll(".item").forEach((el) =>
-    el.addEventListener("click", () => invoke("open_url", { url: el.dataset.url }))
+    el.addEventListener("click", () => openAndAck(el))
   );
+}
+
+// Opening a PR from its row is also the acknowledge action: clear its dot and
+// update the count locally (the next poll re-confirms from the persisted set).
+async function openAndAck(el) {
+  invoke("open_url", { url: el.dataset.url });
+  if (!el.classList.contains("is-unseen")) return;
+  el.classList.remove("is-unseen");
+  el.querySelector(".unseen-dot")?.remove();
+  try {
+    const remaining = await invoke("acknowledge", {
+      repo: el.dataset.repo,
+      number: Number(el.dataset.number),
+    });
+    setUnseenCount(remaining);
+  } catch (e) {
+    console.error("acknowledge failed", e);
+  }
 }
 
 async function load() {
@@ -61,6 +81,19 @@ async function load() {
 
 refresh.addEventListener("click", load);
 
+clearAll.addEventListener("click", async () => {
+  try {
+    await invoke("clear_unseen");
+    setUnseenCount(0);
+    app.querySelectorAll(".item.is-unseen").forEach((el) => {
+      el.classList.remove("is-unseen");
+      el.querySelector(".unseen-dot")?.remove();
+    });
+  } catch (e) {
+    console.error("clear all failed", e);
+  }
+});
+
 // Background poller pushes a fresh inbox whenever the queue moves.
 listen("inbox-updated", (e) => render(e.payload));
 
@@ -72,30 +105,48 @@ const settingsStatus = document.getElementById("settings-status");
 const settingsFeedback = document.getElementById("settings-feedback");
 const tokenInput = document.getElementById("token-input");
 
-const SOURCE_LABEL = {
-  keychain: "Token stored in your macOS keychain.",
-  env: "Using the GITHUB_TOKEN environment variable. Save one here to store it in the keychain.",
+const signinView = document.getElementById("signin");
+const signedInView = document.getElementById("signed-in");
+
+const SOURCE_NOTE = {
+  keychain: " (stored in your macOS keychain)",
+  env: " (via the GITHUB_TOKEN environment variable)",
 };
 
 async function refreshStatus() {
+  settingsStatus.textContent = "Checking…";
   const status = await invoke("auth_status");
-  settingsStatus.textContent = status.configured
-    ? SOURCE_LABEL[status.source]
-    : "No token set — PR Inbox can't reach GitHub until you add one.";
+  const signedIn = Boolean(status.login);
+  signinView.hidden = signedIn;
+  signedInView.hidden = !signedIn;
+  if (signedIn) {
+    settingsStatus.textContent = `Signed in as ${status.login}${SOURCE_NOTE[status.source] || ""}.`;
+  } else if (status.configured) {
+    settingsStatus.textContent = "A token is set but GitHub didn't accept it — sign in again.";
+  } else {
+    settingsStatus.textContent = "Not signed in — Lineup can't reach GitHub until you sign in.";
+  }
 }
 
 function openSettings() {
   app.hidden = true;
   settings.hidden = false;
+  refresh.hidden = true;
+  settingsToggle.textContent = "←";
+  settingsToggle.title = "Back";
   settingsFeedback.textContent = "";
   tokenInput.value = "";
   resetSignin();
   refreshStatus();
+  loadPrefs();
 }
 
 function closeSettings() {
   settings.hidden = true;
   app.hidden = false;
+  refresh.hidden = false;
+  settingsToggle.textContent = "⚙";
+  settingsToggle.title = "Settings";
 }
 
 settingsToggle.addEventListener("click", () =>
@@ -113,6 +164,42 @@ document.getElementById("token-save").addEventListener("click", async () => {
     tokenInput.value = "";
     settingsFeedback.textContent = `Signed in as ${login}.`;
     await refreshStatus();
+    load();
+  } catch (e) {
+    settingsFeedback.textContent = String(e);
+  }
+});
+
+// --- Preferences -------------------------------------------------------------
+
+const scopeInput = document.getElementById("scope-input");
+const pollInput = document.getElementById("poll-input");
+const notifyChecks = () => Array.from(document.querySelectorAll(".notify-cat"));
+
+async function loadPrefs() {
+  const config = await invoke("get_config");
+  scopeInput.value = config.scope.join("\n");
+  pollInput.value = config.poll_interval_override_secs
+    ? Math.round(config.poll_interval_override_secs / 60)
+    : "";
+  const muted = new Set(config.muted_categories);
+  notifyChecks().forEach((c) => (c.checked = !muted.has(c.value)));
+}
+
+document.getElementById("prefs-save").addEventListener("click", async () => {
+  const scope = scopeInput.value
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const minutes = parseInt(pollInput.value, 10);
+  const config = {
+    scope,
+    poll_interval_override_secs: minutes > 0 ? minutes * 60 : null,
+    muted_categories: notifyChecks().filter((c) => !c.checked).map((c) => c.value),
+  };
+  try {
+    await invoke("save_config", { config });
+    settingsFeedback.textContent = "Preferences saved.";
     load();
   } catch (e) {
     settingsFeedback.textContent = String(e);
@@ -169,14 +256,17 @@ listen("device-login", async (e) => {
   }
 });
 
-document.getElementById("token-clear").addEventListener("click", async () => {
+async function signOut() {
   try {
     await invoke("clear_token");
-    settingsFeedback.textContent = "Cleared.";
+    settingsFeedback.textContent = "Signed out.";
     await refreshStatus();
   } catch (e) {
     settingsFeedback.textContent = String(e);
   }
-});
+}
+
+document.getElementById("signout").addEventListener("click", signOut);
+document.getElementById("token-clear").addEventListener("click", signOut);
 
 load();

@@ -1,9 +1,11 @@
-//! Tauri shell — a thin consumer of `pr_inbox_core`. It owns the menu-bar tray,
+//! Tauri shell — a thin consumer of `lineup_core`. It owns the menu-bar tray,
 //! the panel window, and two commands: fetch the queue, open a PR in the browser.
 
-use pr_inbox_core::auth::{device, Keychain, TokenSource};
-use pr_inbox_core::poll::NotifyEvent;
-use pr_inbox_core::view::Inbox;
+use lineup_core::auth::{device, Keychain, TokenSource};
+use lineup_core::config::Config;
+use lineup_core::poll::NotifyEvent;
+use lineup_core::store::Store;
+use lineup_core::view::Inbox;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -23,15 +25,58 @@ fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("snapshot.sqlite3"))
 }
 
+/// Swaps the menu-bar icon between the plain glyph and the dotted variant. The
+/// dot is the only signal that unacknowledged activity is waiting — kept as a
+/// subtle indicator, never a count.
+fn set_tray_dot(app: &AppHandle, active: bool) {
+    let bytes: &[u8] = if active {
+        include_bytes!("../icons/tray-active.png")
+    } else {
+        include_bytes!("../icons/tray.png")
+    };
+    if let (Some(tray), Ok(icon)) = (app.tray_by_id("main"), Image::from_bytes(bytes)) {
+        let _ = tray.set_icon(Some(icon));
+        let _ = tray.set_icon_as_template(true);
+    }
+}
+
 /// Manual refresh (panel open / refresh button). Fetch off the UI thread — the
 /// core uses a blocking HTTP client.
 #[tauri::command]
 async fn get_inbox(app: AppHandle) -> Result<Inbox, String> {
     let db = db_path(&app)?;
-    tauri::async_runtime::spawn_blocking(move || pr_inbox_core::inbox::fetch(&db))
+    let inbox = tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::fetch(&db))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    set_tray_dot(&app, inbox.unseen_count > 0);
+    Ok(inbox)
+}
+
+/// The user opened a PR from its row — acknowledge it, clearing its dot. Returns
+/// the remaining unseen count so the frontend can update the header.
+#[tauri::command]
+async fn acknowledge(app: AppHandle, repo: String, number: u64) -> Result<usize, String> {
+    let db = db_path(&app)?;
+    let count =
+        tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::acknowledge(&db, &repo, number))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    set_tray_dot(&app, count > 0);
+    Ok(count)
+}
+
+/// Clear all — empties the unseen set and turns the dot off.
+#[tauri::command]
+async fn clear_unseen(app: AppHandle) -> Result<usize, String> {
+    let db = db_path(&app)?;
+    let count = tauri::async_runtime::spawn_blocking(move || lineup_core::inbox::clear_unseen(&db))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    set_tray_dot(&app, count > 0);
+    Ok(count)
 }
 
 /// Background poller: notifications-as-change-detector decides when to escalate
@@ -40,9 +85,10 @@ async fn get_inbox(app: AppHandle) -> Result<Inbox, String> {
 fn poll_loop(app: AppHandle) {
     loop {
         let interval = match db_path(&app).and_then(|db| {
-            pr_inbox_core::poll::poll(&db).map_err(|e| e.to_string())
+            lineup_core::poll::poll(&db).map_err(|e| e.to_string())
         }) {
             Ok(outcome) => {
+                set_tray_dot(&app, outcome.unseen_count > 0);
                 if let Some(inbox) = &outcome.inbox {
                     let _ = app.emit("inbox-updated", inbox);
                 }
@@ -53,7 +99,7 @@ fn poll_loop(app: AppHandle) {
             }
             Err(e) => {
                 eprintln!("poll failed: {e}");
-                pr_inbox_core::github::notifications::MIN_POLL_INTERVAL_SECS
+                lineup_core::github::notifications::MIN_POLL_INTERVAL_SECS
             }
         };
         std::thread::sleep(Duration::from_secs(interval));
@@ -86,20 +132,27 @@ struct AuthStatus {
     configured: bool,
     /// `"keychain"`, `"env"`, or `null` when no token resolves.
     source: Option<&'static str>,
+    /// The GitHub login the token belongs to, when it verifies — lets the UI
+    /// show "Signed in as X" and a sign-out affordance instead of the sign-in
+    /// button. `null` if no token, or a token that no longer authenticates.
+    login: Option<String>,
 }
 
 #[tauri::command]
-fn auth_status() -> AuthStatus {
-    match pr_inbox_core::auth::resolve_with_source() {
-        Ok((_, source)) => AuthStatus {
+async fn auth_status() -> AuthStatus {
+    tauri::async_runtime::spawn_blocking(|| match lineup_core::auth::resolve_with_source() {
+        Ok((token, source)) => AuthStatus {
             configured: true,
             source: Some(match source {
                 TokenSource::Keychain => "keychain",
                 TokenSource::Env => "env",
             }),
+            login: device::verify(&lineup_core::github::client(), &token).ok(),
         },
-        Err(_) => AuthStatus { configured: false, source: None },
-    }
+        Err(_) => AuthStatus { configured: false, source: None, login: None },
+    })
+    .await
+    .unwrap_or(AuthStatus { configured: false, source: None, login: None })
 }
 
 /// Verifies the token against GitHub before storing it, so a bad token fails at
@@ -107,7 +160,7 @@ fn auth_status() -> AuthStatus {
 #[tauri::command]
 async fn save_token(token: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let client = pr_inbox_core::github::client();
+        let client = lineup_core::github::client();
         let login = device::verify(&client, &token).map_err(|e| e.to_string())?;
         Keychain::new()
             .and_then(|kc| kc.set(&token))
@@ -142,7 +195,7 @@ struct DeviceLoginResult {
 #[tauri::command]
 async fn start_device_login(app: AppHandle) -> Result<DeviceCodeView, String> {
     let code = tauri::async_runtime::spawn_blocking(|| {
-        device::request_code(&pr_inbox_core::github::client())
+        device::request_code(&lineup_core::github::client())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -155,7 +208,7 @@ async fn start_device_login(app: AppHandle) -> Result<DeviceCodeView, String> {
     };
 
     std::thread::spawn(move || {
-        let client = pr_inbox_core::github::client();
+        let client = lineup_core::github::client();
         let result = device::poll_for_token(&client, &code, std::thread::sleep)
             .and_then(|token| {
                 Keychain::new().and_then(|kc| kc.set(&token))?;
@@ -169,6 +222,23 @@ async fn start_device_login(app: AppHandle) -> Result<DeviceCodeView, String> {
     });
 
     Ok(view)
+}
+
+/// Reads the persisted settings (scope, poll override, muted categories) from
+/// the same DB the diff snapshot lives in.
+#[tauri::command]
+fn get_config(app: AppHandle) -> Result<Config, String> {
+    let store = Store::open(&db_path(&app)?).map_err(|e| e.to_string())?;
+    lineup_core::config::load(&store).map_err(|e| e.to_string())
+}
+
+/// Persists settings. Takes effect on the next fetch/poll — scope feeds the
+/// search, the interval override slows the poll loop, muted categories silence
+/// notifications.
+#[tauri::command]
+fn save_config(app: AppHandle, config: Config) -> Result<(), String> {
+    let store = Store::open(&db_path(&app)?).map_err(|e| e.to_string())?;
+    lineup_core::config::save(&store, &config).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -198,11 +268,15 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             get_inbox,
+            acknowledge,
+            clear_unseen,
             open_url,
             auth_status,
             save_token,
             clear_token,
-            start_device_login
+            start_device_login,
+            get_config,
+            save_config
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -211,7 +285,7 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || poll_loop(handle));
 
-            let quit = MenuItem::with_id(app, "quit", "Quit PR Inbox", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Lineup", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
             let icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
 
@@ -240,7 +314,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error building PR Inbox")
+        .expect("error building Lineup")
         .run(|_app, event| {
             // Keep running with no windows (menu-bar app); don't exit on window close.
             if let tauri::RunEvent::ExitRequested { api, .. } = event {

@@ -1,11 +1,10 @@
 //! Frontend-facing view model: the inbox grouped by category, serialized for the UI.
 //! The `core` produces this; the Tauri shell is a thin consumer of it.
 
-use crate::diff::{Change, ChangeKind};
 use crate::model::{AttentionItem, Category, PrKey, ReviewState};
 use crate::rank::{self, Scored};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 const CATEGORY_ORDER: [Category; 3] = [
     Category::NeedsReview,
@@ -24,10 +23,9 @@ pub struct InboxItem {
     pub review: &'static str,
     pub review_label: String,
     pub updated_at: String,
-    /// First time we've surfaced this PR — badge it.
-    pub is_new: bool,
-    /// Surfaced before but moved since the last poll — badge it.
-    pub changed: bool,
+    /// Has activity the user hasn't acknowledged yet — drives the per-row dot.
+    /// Persisted (the unseen set), so it survives polls until the user acts.
+    pub unseen: bool,
     /// Short, explainable why-this-rank, shown on the row.
     pub reason: String,
 }
@@ -43,21 +41,22 @@ pub struct InboxGroup {
 pub struct Inbox {
     pub groups: Vec<InboxGroup>,
     pub total: usize,
+    /// How many surfaced items are unseen — drives the header count and the
+    /// menu-bar dot (dot shown iff this is non-zero).
+    pub unseen_count: usize,
 }
 
 /// Groups items by category in canonical order, dropping empty categories,
-/// ranks each group so the most attention-worthy PR sits on top, and folds in
-/// the diff result so the UI can badge new and changed PRs.
-pub fn group(items: &[AttentionItem], changes: &[Change]) -> Inbox {
-    let by_key: HashMap<&PrKey, ChangeKind> =
-        changes.iter().map(|c| (&c.key, c.kind)).collect();
+/// ranks each group so the most attention-worthy PR sits on top, and marks the
+/// items in the unseen set so the UI can dot them.
+pub fn group(items: &[AttentionItem], unseen: &HashSet<PrKey>) -> Inbox {
     let ranked = rank::rank(items);
     let mut groups = Vec::new();
     for category in CATEGORY_ORDER {
         let in_cat: Vec<InboxItem> = ranked
             .iter()
             .filter(|(it, _)| it.category == category)
-            .map(|(it, scored)| to_item(it, by_key.get(&it.key()).copied(), scored.clone()))
+            .map(|(it, scored)| to_item(it, unseen.contains(&it.key()), scored.clone()))
             .collect();
         if in_cat.is_empty() {
             continue;
@@ -68,9 +67,11 @@ pub fn group(items: &[AttentionItem], changes: &[Change]) -> Inbox {
             items: in_cat,
         });
     }
+    let unseen_count = items.iter().filter(|it| unseen.contains(&it.key())).count();
     Inbox {
         groups,
         total: items.len(),
+        unseen_count,
     }
 }
 
@@ -87,7 +88,7 @@ fn review_label(it: &AttentionItem) -> String {
     }
 }
 
-fn to_item(it: &AttentionItem, change: Option<ChangeKind>, scored: Scored) -> InboxItem {
+fn to_item(it: &AttentionItem, unseen: bool, scored: Scored) -> InboxItem {
     InboxItem {
         repo: it.repo.clone(),
         number: it.number,
@@ -98,8 +99,7 @@ fn to_item(it: &AttentionItem, change: Option<ChangeKind>, scored: Scored) -> In
         review: it.review.key(),
         review_label: review_label(it),
         updated_at: it.updated_at.clone(),
-        is_new: change == Some(ChangeKind::New),
-        changed: change == Some(ChangeKind::Changed),
+        unseen,
         reason: scored.reason,
     }
 }
@@ -125,12 +125,6 @@ mod tests {
         }
     }
 
-    use crate::diff::Change;
-
-    fn changes_for(items: &[AttentionItem]) -> Vec<Change> {
-        crate::diff::diff(&crate::diff::Snapshot::new(), items)
-    }
-
     #[test]
     fn groups_in_canonical_order_and_drops_empty() {
         let items = vec![
@@ -138,7 +132,7 @@ mod tests {
             item(2, Category::NeedsReview),
             item(3, Category::NeedsReview),
         ];
-        let inbox = group(&items, &[]);
+        let inbox = group(&items, &HashSet::new());
         assert_eq!(inbox.total, 3);
         assert_eq!(inbox.groups.len(), 2, "MentionedYou is empty, dropped");
         assert_eq!(inbox.groups[0].category, "needs_review");
@@ -148,7 +142,7 @@ mod tests {
 
     #[test]
     fn carries_machine_keys_and_approval_count_label() {
-        let inbox = group(&[item(1, Category::NeedsReview)], &[]);
+        let inbox = group(&[item(1, Category::NeedsReview)], &HashSet::new());
         let it = &inbox.groups[0].items[0];
         assert_eq!(it.ci, "success");
         assert_eq!(it.ci_label, "✓ CI");
@@ -161,22 +155,26 @@ mod tests {
         let mut it = item(1, Category::NeedsReview);
         it.review = ReviewState::ReviewRequired;
         it.approvals = 0;
-        let inbox = group(&[it], &[]);
+        let inbox = group(&[it], &HashSet::new());
         assert_eq!(inbox.groups[0].items[0].review_label, "0 approvals");
     }
 
     #[test]
-    fn folds_diff_into_new_and_changed_flags() {
-        let items = vec![item(1, Category::NeedsReview)];
-        let new_inbox = group(&items, &changes_for(&items));
-        let row = &new_inbox.groups[0].items[0];
-        assert!(row.is_new);
-        assert!(!row.changed);
+    fn marks_unseen_items_and_counts_them() {
+        let items = vec![item(1, Category::NeedsReview), item(2, Category::NeedsReview)];
+        let unseen: HashSet<PrKey> = [items[0].key()].into_iter().collect();
+        let inbox = group(&items, &unseen);
+        assert_eq!(inbox.unseen_count, 1);
+        let rows = &inbox.groups[0].items;
+        let one = rows.iter().find(|r| r.number == 1).unwrap();
+        let two = rows.iter().find(|r| r.number == 2).unwrap();
+        assert!(one.unseen, "in the set → dotted");
+        assert!(!two.unseen, "not in the set → no dot");
 
-        // No matching change → neither flag set.
-        let plain = group(&items, &[]);
-        let row = &plain.groups[0].items[0];
-        assert!(!row.is_new && !row.changed);
+        // Empty set → nothing unseen.
+        let plain = group(&items, &HashSet::new());
+        assert_eq!(plain.unseen_count, 0);
+        assert!(plain.groups[0].items.iter().all(|r| !r.unseen));
     }
 
     #[test]
@@ -188,7 +186,7 @@ mod tests {
         green.ci = CiState::Success;
         green.review = ReviewState::ReviewRequired;
 
-        let inbox = group(&[failing, green], &[]);
+        let inbox = group(&[failing, green], &HashSet::new());
         let rows = &inbox.groups[0].items;
         assert_eq!(rows[0].number, 2, "green review request ranks above failing");
         assert_eq!(rows[0].reason, "Ready for your review — CI green");
@@ -196,7 +194,7 @@ mod tests {
 
     #[test]
     fn empty_input_yields_empty_inbox() {
-        let inbox = group(&[], &[]);
+        let inbox = group(&[], &HashSet::new());
         assert_eq!(inbox.total, 0);
         assert!(inbox.groups.is_empty());
     }

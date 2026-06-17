@@ -20,11 +20,11 @@ const USER_URL: &str = "https://api.github.com/user";
 pub const SCOPES: &str = "repo notifications read:user";
 
 /// The public OAuth App client id. Device flow needs no client secret, so this is
-/// safe to ship. Override with `PR_INBOX_CLIENT_ID` to point at your own app.
-const CLIENT_ID: &str = "Ov23liPRINBOXPLACEHOLDER";
+/// safe to ship. Override with `LINEUP_CLIENT_ID` to point at your own app.
+const CLIENT_ID: &str = "Ov23liQ2TGAlKj2zNnxy";
 
 pub fn client_id() -> String {
-    std::env::var("PR_INBOX_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.to_string())
+    std::env::var("LINEUP_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.to_string())
 }
 
 /// What `POST /login/device/code` hands back: the code to show the user and how

@@ -28,12 +28,13 @@ const SEARCHES: [(&str, &str, Category); 3] = [
     ),
 ];
 
-pub fn build_query() -> String {
+pub fn build_query(scope: &[String]) -> String {
+    let qualifiers = crate::config::scope_qualifiers(scope);
     let aliases: String = SEARCHES
         .iter()
         .map(|(alias, q, _)| {
             format!(
-                "  {alias}: search(query: \"{q}\", type: ISSUE, first: 50) {{ nodes {{ ...prFields }} }}\n"
+                "  {alias}: search(query: \"{q}{qualifiers}\", type: ISSUE, first: 50) {{ nodes {{ ...prFields }} }}\n"
             )
         })
         .collect();
@@ -48,13 +49,18 @@ pub fn build_query() -> String {
     )
 }
 
-pub fn run(client: &Client, token: &str, quota: &mut Quota) -> Result<Vec<AttentionItem>> {
-    let body = serde_json::json!({ "query": build_query() });
+pub fn run(
+    client: &Client,
+    token: &str,
+    quota: &mut Quota,
+    scope: &[String],
+) -> Result<Vec<AttentionItem>> {
+    let body = serde_json::json!({ "query": build_query(scope) });
     quota.record_request();
     let resp = client
         .post(ENDPOINT)
         .bearer_auth(token)
-        .header("User-Agent", "pr-inbox-spike")
+        .header("User-Agent", "lineup")
         .json(&body)
         .send()
         .context("graphql request failed")?;
@@ -144,12 +150,20 @@ mod tests {
 
     #[test]
     fn query_includes_all_three_searches() {
-        let q = build_query();
+        let q = build_query(&[]);
         assert!(q.contains("review-requested:@me"));
         assert!(q.contains("mentions:@me"));
         assert!(q.contains("author:@me"));
         assert!(q.contains("statusCheckRollup"));
         assert!(q.contains("latestReviews"));
+    }
+
+    #[test]
+    fn scope_qualifiers_append_to_every_search() {
+        let q = build_query(&["owner/repo".into()]);
+        assert!(q.contains("review-requested:@me repo:owner/repo"));
+        assert!(q.contains("mentions:@me repo:owner/repo"));
+        assert!(q.contains("author:@me repo:owner/repo"));
     }
 
     #[test]

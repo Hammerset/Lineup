@@ -1,11 +1,11 @@
 [package]
-name = "pr-inbox-app"
+name = "lineup-app"
 version = "0.1.0"
 edition = "2021"
-description = "PR Inbox — macOS menu-bar app surfacing the PRs waiting on you"
+description = "Lineup — macOS menu-bar app surfacing the PRs waiting on you"
 
 [lib]
-name = "pr_inbox_app_lib"
+name = "lineup_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -16,6 +16,6 @@ tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-ap
 tauri-plugin-opener = "2"
 tauri-plugin-positioner = { version = "2", features = ["tray-icon"] }
 tauri-plugin-notification = "2"
-pr-inbox-core = { path = "../../core" }
+lineup-core = { path = "../../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -85,6 +85,20 @@ def tray_icon(size):
     return px
 
 
+def tray_active_icon(size):
+    """The tray glyph plus a filled dot in the top-right — the unseen indicator."""
+    px = tray_icon(size)
+    fg = (0, 0, 0, 255)
+    cx, cy = size - size // 5, size // 5
+    rad = max(2, size // 7)
+    for y in range(size):
+        for x in range(size):
+            dx, dy = x - cx, y - cy
+            if dx * dx + dy * dy <= rad * rad:
+                px[y * size + x] = fg
+    return px
+
+
 for s in (32, 128, 256, 512):
     write_png(os.path.join(OUT, f"{s}x{s}.png"), s, s, app_icon(s))
 
@@ -93,4 +107,6 @@ os.replace(os.path.join(OUT, "256x256.png"), os.path.join(OUT, "128x128@2x.png")
 os.replace(os.path.join(OUT, "512x512.png"), os.path.join(OUT, "icon.png"))
 write_png(os.path.join(OUT, "tray.png"), 32, 32, tray_icon(32))
 write_png(os.path.join(OUT, "tray@2x.png"), 64, 64, tray_icon(64))
+write_png(os.path.join(OUT, "tray-active.png"), 32, 32, tray_active_icon(32))
+write_png(os.path.join(OUT, "tray-active@2x.png"), 64, 64, tray_active_icon(64))
 print("icons written:", sorted(f for f in os.listdir(OUT) if f.endswith(".png")))

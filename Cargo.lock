@@ -2098,6 +2098,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "lineup-app"
+version = "0.1.0"
+dependencies = [
+ "lineup-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-positioner",
+]
+
+[[package]]
+name = "lineup-core"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "keyring",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2810,32 +2836,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
-]
-
-[[package]]
-name = "pr-inbox-app"
-version = "0.1.0"
-dependencies = [
- "pr-inbox-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-positioner",
-]
-
-[[package]]
-name = "pr-inbox-core"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "keyring",
- "reqwest 0.12.28",
- "rusqlite",
- "serde",
- "serde_json",
 ]
 
 [[package]]

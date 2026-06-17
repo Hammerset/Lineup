@@ -1,6 +1,6 @@
-# PR Inbox — app shell
+# Lineup — app shell
 
-macOS menu-bar app. Thin Tauri shell over `pr-inbox-core`: a tray icon opens a
+macOS menu-bar app. Thin Tauri shell over `lineup-core`: a tray icon opens a
 panel that fetches the GraphQL queue and shows it grouped by category with CI +
 approval state inline. Click an item to open the PR in the browser.
 
@@ -10,7 +10,7 @@ The frontend is static (`app/src`), embedded at build time — so a plain cargo 
 
 ```sh
 export GITHUB_TOKEN=ghp_...      # PAT with repo + notifications scope
-cargo run -p pr-inbox-app
+cargo run -p lineup-app
 ```
 
 A tray icon appears in the menu bar (no dock icon). Left-click toggles the panel;

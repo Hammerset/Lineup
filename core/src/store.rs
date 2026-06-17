@@ -3,9 +3,10 @@
 //! core never assumes a desktop directory.
 
 use crate::diff::{Snapshot, SnapshotEntry};
-use crate::model::AttentionItem;
+use crate::model::{AttentionItem, PrKey};
 use anyhow::{Context, Result};
 use rusqlite::Connection;
+use std::collections::HashSet;
 use std::path::Path;
 
 pub struct Store {
@@ -34,6 +35,11 @@ impl Store {
             CREATE TABLE IF NOT EXISTS meta (
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS unseen (
+                repo   TEXT    NOT NULL,
+                number INTEGER NOT NULL,
+                PRIMARY KEY (repo, number)
             );",
         )
         .context("create snapshot schema")?;
@@ -110,6 +116,60 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+
+    /// The set of PRs the user hasn't acknowledged yet. Deliberately separate
+    /// from `pr_snapshot`: the diff baseline advances every poll, this set only
+    /// changes on a deliberate user action (or pruning vanished PRs).
+    pub fn load_unseen(&self) -> Result<HashSet<PrKey>> {
+        let mut stmt = self.conn.prepare("SELECT repo, number FROM unseen")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?;
+        let mut set = HashSet::new();
+        for row in rows {
+            set.insert(row?);
+        }
+        Ok(set)
+    }
+
+    /// Adds keys to the unseen set, idempotently — re-adding an already-unseen
+    /// PR is a no-op.
+    pub fn add_unseen(&self, keys: &[PrKey]) -> Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare("INSERT OR IGNORE INTO unseen (repo, number) VALUES (?1, ?2)")?;
+        for (repo, number) in keys {
+            stmt.execute(rusqlite::params![repo, number])?;
+        }
+        Ok(())
+    }
+
+    /// Acknowledges one PR — the user opened it. Removes it from unseen.
+    pub fn acknowledge(&self, key: &PrKey) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM unseen WHERE repo = ?1 AND number = ?2",
+            rusqlite::params![key.0, key.1],
+        )?;
+        Ok(())
+    }
+
+    /// Clear all — empties the unseen set in one action.
+    pub fn clear_unseen(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM unseen", [])?;
+        Ok(())
+    }
+
+    /// Drops unseen entries for PRs no longer in the live queue, so a closed or
+    /// out-of-scope PR can't keep the dot lit forever.
+    pub fn retain_unseen(&self, keep: &HashSet<PrKey>) -> Result<()> {
+        let stale: Vec<PrKey> = self
+            .load_unseen()?
+            .into_iter()
+            .filter(|k| !keep.contains(k))
+            .collect();
+        for key in &stale {
+            self.acknowledge(key)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +226,57 @@ mod tests {
         let entry = snapshot.get(&it.key()).expect("key present, repo lowercased");
         assert_eq!(entry.updated_at, "2026-06-16T00:00:00Z");
         assert_eq!(entry.content_hash, it.content_hash());
+    }
+
+    fn key(repo: &str, number: u64) -> PrKey {
+        (repo.to_string(), number)
+    }
+
+    #[test]
+    fn unseen_adds_loads_and_acknowledges() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(store.load_unseen().unwrap().is_empty());
+
+        store
+            .add_unseen(&[key("o/r", 1), key("o/r", 2)])
+            .unwrap();
+        store.add_unseen(&[key("o/r", 1)]).unwrap(); // idempotent
+        let set = store.load_unseen().unwrap();
+        assert_eq!(set.len(), 2);
+        assert!(set.contains(&key("o/r", 1)));
+
+        store.acknowledge(&key("o/r", 1)).unwrap();
+        let set = store.load_unseen().unwrap();
+        assert!(!set.contains(&key("o/r", 1)), "acked PR is gone");
+        assert!(set.contains(&key("o/r", 2)), "the other stays");
+    }
+
+    #[test]
+    fn unseen_retain_prunes_and_clear_empties() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .add_unseen(&[key("o/r", 1), key("o/r", 2), key("o/r", 3)])
+            .unwrap();
+
+        let keep: HashSet<PrKey> = [key("o/r", 2)].into_iter().collect();
+        store.retain_unseen(&keep).unwrap();
+        assert_eq!(store.load_unseen().unwrap(), keep, "only kept survives");
+
+        store.clear_unseen().unwrap();
+        assert!(store.load_unseen().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unseen_survives_reopen() {
+        let dir = std::env::temp_dir().join("lineup_unseen_test.sqlite3");
+        let _ = std::fs::remove_file(&dir);
+        {
+            let store = Store::open(&dir).unwrap();
+            store.add_unseen(&[key("o/r", 9)]).unwrap();
+        }
+        let store = Store::open(&dir).unwrap();
+        assert!(store.load_unseen().unwrap().contains(&key("o/r", 9)));
+        let _ = std::fs::remove_file(&dir);
     }
 
     #[test]
