@@ -14,9 +14,31 @@ use crate::view::{group, Inbox};
 use anyhow::Result;
 use serde::Serialize;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const ETAG_KEY: &str = "notifications_etag";
 const PRIMED_KEY: &str = "primed";
+const SWEEP_KEY: &str = "last_sweep_unix";
+
+/// How often we run the authoritative search even when notifications report no
+/// change. The notifications stream only reflects what GitHub notifies *you*
+/// about, so it misses your own new PRs and CI/approval flips entirely; this
+/// forced sweep is what surfaces those without a manual refresh.
+const FORCE_SWEEP_SECS: u64 = 120;
+
+/// Whether a forced full sweep is due. True when we've never swept, or when at
+/// least `interval` seconds have passed since the last one (clock skew that puts
+/// the stored time in the future also forces a sweep, never starves it).
+fn sweep_due(last_sweep_secs: Option<u64>, now_secs: u64, interval: u64) -> bool {
+    match last_sweep_secs {
+        None => true,
+        Some(last) => now_secs.checked_sub(last).map_or(true, |elapsed| elapsed >= interval),
+    }
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 /// A single PR worth a native notification, ready for the shell to render.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -100,8 +122,12 @@ pub fn poll(db_path: &Path) -> Result<PollOutcome> {
         config::effective_poll_interval(check.poll_interval_secs, config.poll_interval_override_secs);
 
     let primed = store.get_meta(PRIMED_KEY)?.is_some();
-    // First launch must populate even if notifications report no change.
-    if !check.changed && primed {
+    let last_sweep = store.get_meta(SWEEP_KEY)?.and_then(|s| s.parse::<u64>().ok());
+    let due = sweep_due(last_sweep, now_unix(), FORCE_SWEEP_SECS);
+    // Escalate to the authoritative search when notifications moved, on first
+    // launch (must populate), or when a forced sweep is due (catches own PRs and
+    // CI/approval changes the notifications stream never reports).
+    if !check.changed && primed && !due {
         return Ok(PollOutcome {
             inbox: None,
             events: Vec::new(),
@@ -113,6 +139,7 @@ pub fn poll(db_path: &Path) -> Result<PollOutcome> {
     let Collected { items, changes, unseen } = collect(&client, &token, &mut store, &mut quota)?;
     let events = notifiable_events(&items, &changes, primed, &config);
     store.set_meta(PRIMED_KEY, "1")?;
+    store.set_meta(SWEEP_KEY, &now_unix().to_string())?;
     Ok(PollOutcome {
         unseen_count: unseen.len(),
         inbox: Some(group(&items, &unseen)),
@@ -156,6 +183,16 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn sweep_due_on_first_run_and_after_interval() {
+        assert!(sweep_due(None, 1000, 120), "never swept → due");
+        assert!(!sweep_due(Some(1000), 1000, 120), "just swept → not due");
+        assert!(!sweep_due(Some(1000), 1119, 120), "before interval → not due");
+        assert!(sweep_due(Some(1000), 1120, 120), "at interval → due");
+        assert!(sweep_due(Some(1000), 5000, 120), "long past → due");
+        assert!(sweep_due(Some(2000), 1000, 120), "stored time in future (clock skew) → due");
     }
 
     #[test]
