@@ -8,7 +8,8 @@ use lineup_core::store::Store;
 use lineup_core::view::Inbox;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
@@ -248,17 +249,34 @@ fn clear_token() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// When the panel auto-hides on focus loss, the same click that stole focus may
+/// be a tray-icon click. We record the hide so `toggle_panel` can tell that
+/// click apart from a fresh "open me" and not bounce the panel back open.
+#[derive(Default)]
+struct PanelState {
+    last_auto_hide: Mutex<Option<Instant>>,
+}
+
+const AUTO_HIDE_DEBOUNCE: Duration = Duration::from_millis(250);
+
 fn toggle_panel(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
     if window.is_visible().unwrap_or(false) {
         let _ = window.hide();
-    } else {
-        let _ = window.move_window(Position::TrayCenter);
-        let _ = window.show();
-        let _ = window.set_focus();
+        return;
     }
+    if let Some(state) = app.try_state::<PanelState>() {
+        let mut last = state.last_auto_hide.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < AUTO_HIDE_DEBOUNCE) {
+            *last = None;
+            return;
+        }
+    }
+    let _ = window.move_window(Position::TrayCenter);
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 pub fn run() {
@@ -278,12 +296,31 @@ pub fn run() {
             get_config,
             save_config
         ])
+        .manage(PanelState::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let handle = app.handle().clone();
             std::thread::spawn(move || poll_loop(handle));
+
+            if let Some(window) = app.get_webview_window("main") {
+                let app_handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::Focused(false) = event {
+                        let Some(window) = app_handle.get_webview_window("main") else {
+                            return;
+                        };
+                        if !window.is_visible().unwrap_or(false) {
+                            return;
+                        }
+                        if let Some(state) = app_handle.try_state::<PanelState>() {
+                            *state.last_auto_hide.lock().unwrap() = Some(Instant::now());
+                        }
+                        let _ = window.hide();
+                    }
+                });
+            }
 
             let quit = MenuItem::with_id(app, "quit", "Quit Lineup", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
