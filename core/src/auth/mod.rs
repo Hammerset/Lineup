@@ -1,5 +1,6 @@
-//! Token source. The OS keychain is authoritative; `GITHUB_TOKEN` is a dev
-//! fallback so the spike bin and `cargo run` keep working without the settings UI.
+//! Token source. `GITHUB_TOKEN` wins when set so dev runs never touch the
+//! keychain (an ad-hoc-signed dev build re-prompts on every rebuild); the OS
+//! keychain is the source of truth for end users who store a token via settings.
 //! Device flow (Phase 2) will write into the same keychain entry.
 
 pub mod device;
@@ -57,30 +58,33 @@ impl Keychain {
     }
 }
 
-/// Resolves the token to use, keychain over env. Pure over its inputs so the
+/// Resolves the token to use, env over keychain. Pure over its inputs so the
 /// precedence is testable without touching the real keychain or process env.
 fn resolve(
     keychain_token: Option<String>,
     env_token: Option<String>,
 ) -> Result<(String, TokenSource)> {
-    if let Ok(token) = validate_token(keychain_token) {
-        return Ok((token, TokenSource::Keychain));
+    if let Ok(token) = validate_token(env_token) {
+        return Ok((token, TokenSource::Env));
     }
-    match validate_token(env_token) {
-        Ok(token) => Ok((token, TokenSource::Env)),
+    match validate_token(keychain_token) {
+        Ok(token) => Ok((token, TokenSource::Keychain)),
         Err(_) => Err(anyhow!(
             "no GitHub token — add one in settings, or set {TOKEN_ENV}"
         )),
     }
 }
 
-/// The live token + where it came from, reading the real keychain and process env.
+/// The live token + where it came from. A valid `GITHUB_TOKEN` short-circuits
+/// before the keychain is ever opened, so dev runs don't trigger a prompt.
 pub fn resolve_with_source() -> Result<(String, TokenSource)> {
-    let keychain_token = Keychain::new()?.get()?;
-    resolve(keychain_token, std::env::var(TOKEN_ENV).ok())
+    if let Ok(token) = validate_token(std::env::var(TOKEN_ENV).ok()) {
+        return Ok((token, TokenSource::Env));
+    }
+    resolve(Keychain::new()?.get()?, None)
 }
 
-/// The live token to authenticate with. Keychain first, `GITHUB_TOKEN` fallback.
+/// The live token to authenticate with. `GITHUB_TOKEN` first, keychain fallback.
 pub fn resolve_token() -> Result<String> {
     resolve_with_source().map(|(token, _)| token)
 }
@@ -110,22 +114,22 @@ mod tests {
     }
 
     #[test]
-    fn keychain_wins_over_env() {
+    fn env_wins_over_keychain() {
         let (token, source) =
             resolve(Some("ghp_keychain".into()), Some("ghp_env".into())).unwrap();
-        assert_eq!(token, "ghp_keychain");
-        assert_eq!(source, TokenSource::Keychain);
+        assert_eq!(token, "ghp_env");
+        assert_eq!(source, TokenSource::Env);
     }
 
     #[test]
-    fn falls_back_to_env_when_keychain_blank_or_missing() {
-        let (token, source) = resolve(None, Some("ghp_env".into())).unwrap();
-        assert_eq!(token, "ghp_env");
-        assert_eq!(source, TokenSource::Env);
+    fn falls_back_to_keychain_when_env_blank_or_missing() {
+        let (token, source) = resolve(Some("ghp_keychain".into()), None).unwrap();
+        assert_eq!(token, "ghp_keychain");
+        assert_eq!(source, TokenSource::Keychain);
 
-        let (token, source) = resolve(Some("  ".into()), Some("ghp_env".into())).unwrap();
-        assert_eq!(token, "ghp_env", "blank keychain entry falls through to env");
-        assert_eq!(source, TokenSource::Env);
+        let (token, source) = resolve(Some("ghp_keychain".into()), Some("  ".into())).unwrap();
+        assert_eq!(token, "ghp_keychain", "blank env var falls through to keychain");
+        assert_eq!(source, TokenSource::Keychain);
     }
 
     #[test]
