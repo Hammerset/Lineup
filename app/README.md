@@ -14,7 +14,23 @@ cargo run -p lineup-app
 ```
 
 A tray icon appears in the menu bar (no dock icon). Left-click toggles the panel;
-right-click → Quit. Token is read from `GITHUB_TOKEN` for now (keychain comes later).
+right-click → Quit.
+
+## Token source
+
+End users store a token via the settings UI; it lives in the macOS keychain.
+
+For development, set `GITHUB_TOKEN`. It takes precedence over the keychain and
+short-circuits before the keychain is ever opened, so dev builds never trigger a
+keychain password prompt. This matters because `tauri dev` rebuilds are ad-hoc
+signed with a changing identity, so macOS treats every rebuild as a new app and
+re-prompts — "Always Allow" can't stick. Stable signing is tracked in #4.
+
+```sh
+export GITHUB_TOKEN=ghp_...      # PAT with repo + notifications scope
+```
+
+Leave it unset to exercise the real keychain path.
 
 ## Layout
 
