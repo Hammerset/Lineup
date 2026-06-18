@@ -37,7 +37,8 @@ fn set_tray_dot(app: &AppHandle, active: bool) {
     };
     if let (Some(tray), Ok(icon)) = (app.tray_by_id("main"), Image::from_bytes(bytes)) {
         let _ = tray.set_icon(Some(icon));
-        let _ = tray.set_icon_as_template(true);
+        // The active glyph carries a red dot, so it can't be a monochrome template.
+        let _ = tray.set_icon_as_template(!active);
     }
 }
 

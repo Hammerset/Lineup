@@ -44,58 +44,66 @@ def app_icon(size):
     fg = (255, 255, 255, 255)     # white glyph
     clear = (0, 0, 0, 0)
     r = max(2, size // 5)
-    # white rounded "card" inset, with a notch bar across the top = inbox tray
-    inset = size // 4
-    bar_top = size // 2
-    px = []
+    px = [bg if rounded(x, y, size, size, r) else clear
+          for y in range(size) for x in range(size)]
+    _stroke(px, size, RISE, RISE_WIDTH, fg)
+    return px
+
+
+def _seg_dist(p, a, b):
+    (x, y), (x0, y0), (x1, y1) = p, a, b
+    dx, dy = x1 - x0, y1 - y0
+    if dx == 0 and dy == 0:
+        return ((x - x0) ** 2 + (y - y0) ** 2) ** 0.5
+    t = ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)
+    t = max(0.0, min(1.0, t))
+    qx, qy = x0 + t * dx, y0 + t * dy
+    return ((x - qx) ** 2 + (y - qy) ** 2) ** 0.5
+
+
+def _add_disc(px, size, cx, cy, rad, color):
     for y in range(size):
         for x in range(size):
-            if not rounded(x, y, size, size, r):
-                px.append(clear)
-                continue
-            inside_card = inset <= x < size - inset and inset <= y < size - inset
-            if inside_card:
-                # tray opening: a slot near the middle
-                if bar_top - size // 12 <= y <= bar_top + size // 12 and \
-                        inset + size // 10 <= x <= size - inset - size // 10:
-                    px.append(bg)
-                else:
-                    px.append(fg)
-            else:
-                px.append(bg)
-    return px
+            if (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= rad * rad:
+                px[y * size + x] = color
+
+
+def _stroke(px, size, polylines, width_frac, color):
+    r = width_frac * size / 2.0
+    segs = []
+    for pl in polylines:
+        pts = [(fx * size, fy * size) for fx, fy in pl]
+        segs.extend(zip(pts, pts[1:]))
+    for y in range(size):
+        for x in range(size):
+            p = (x + 0.5, y + 0.5)
+            if min(_seg_dist(p, a, b) for a, b in segs) <= r:
+                px[y * size + x] = color
+
+
+# "lineup" = a line that goes up: a rising diagonal with an arrowhead.
+RISE = [[(0.16, 0.84), (0.84, 0.16)],
+        [(0.58, 0.18), (0.84, 0.16), (0.82, 0.42)]]
+RISE_WIDTH = 0.11
+RED = (227, 56, 56, 255)
 
 
 def tray_icon(size):
     """Monochrome template: black glyph on transparent, macOS tints it."""
-    fg = (0, 0, 0, 255)
     clear = (0, 0, 0, 0)
-    px = []
-    pad = size // 6
-    for y in range(size):
-        for x in range(size):
-            # tray outline: bottom box + a slot line
-            in_box = pad <= x < size - pad and size // 2 <= y < size - pad
-            slot = (size // 2 - size // 12 <= y <= size // 2 + size // 12 and
-                    pad + size // 8 <= x <= size - pad - size // 8)
-            border = in_box and (x == pad or x == size - pad - 1 or
-                                 y == size - pad - 1 or y == size // 2)
-            px.append(fg if (border or slot or
-                             (in_box and y >= size - pad - 2)) else clear)
+    px = [clear] * (size * size)
+    _stroke(px, size, RISE, RISE_WIDTH, (0, 0, 0, 255))
     return px
 
 
 def tray_active_icon(size):
-    """The tray glyph plus a filled dot in the top-right — the unseen indicator."""
-    px = tray_icon(size)
-    fg = (0, 0, 0, 255)
-    cx, cy = size - size // 5, size // 5
-    rad = max(2, size // 7)
-    for y in range(size):
-        for x in range(size):
-            dx, dy = x - cx, y - cy
-            if dx * dx + dy * dy <= rad * rad:
-                px[y * size + x] = fg
+    """The rise glyph plus a red dot bottom-right — the unseen indicator. The red
+    forces this variant out of macOS template mode (templates are monochrome), so
+    the arrow is drawn in a neutral gray that reads on light and dark menu bars."""
+    clear = (0, 0, 0, 0)
+    px = [clear] * (size * size)
+    _stroke(px, size, RISE, RISE_WIDTH, (142, 142, 147, 255))
+    _add_disc(px, size, size - size * 0.18, size - size * 0.18, size * 0.14, RED)
     return px
 
 
